@@ -73,6 +73,27 @@ class PipelineTest {
 
     private fun job(seg: Long, rev: Int, final: Boolean, n: Int) = AsrJob(seg, rev, final, FloatArray(n), monoMs())
 
+    /** Hybrid's second pass: returns [text] without looking at the prompt. */
+    private class RefineMt(private val text: String) : Mt {
+        override fun translate(prompt: String): MtResult? = MtResult(text, 'e', 1, 1)
+        override fun cancel() {}
+    }
+
+    @Test
+    fun hybridShowsTheFastFinalThenReplacesIt() {
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(2)
+        val p = Pipeline(FakeAsr(), FakeMt(1), { out.add(it); if (it.isFinal) done.countDown() },
+            hybrid = true, refiner = RefineMt("精修"))
+        p.start()
+        p.submit(job(1, 1, true, 100))
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        val finals = out.filter { it.isFinal }
+        assertEquals(listOf("zh(ja100)", "精修"), finals.map { it.zh })
+        assertEquals(listOf(1, 2), finals.map { it.revision })
+    }
+
     @Test
     fun finalsAreNeverDroppedAndStayInOrder() {
         val out = Collections.synchronizedList(ArrayList<Caption>())
@@ -1916,5 +1937,28 @@ class CaptionBoardTest {
         val b = CaptionBoard()
         b.accept(cap(1, 1, false)); b.accept(cap(1, 2, true, zh = ""))
         assertTrue(b.snapshot().isEmpty())
+    }
+
+    /** Hybrid 精修: the fast final stays on screen, then a newer revision of the same sentence replaces it. */
+    @Test
+    fun aNewerFinalRevisionReplacesTheSameSentence() {
+        val b = CaptionBoard()
+        assertTrue(b.accept(cap(1, 1, true, zh = "快速")))
+        assertTrue(b.accept(cap(1, 2, true, zh = "精修")))
+        assertEquals(listOf("精修"), b.snapshot().map { it.zh })
+        // the same revision again, or an older one, cannot overwrite the polished line
+        assertFalse(b.accept(cap(1, 2, true, zh = "重复")))
+        assertFalse(b.accept(cap(1, 1, true, zh = "旧")))
+        assertEquals(listOf("精修"), b.snapshot().map { it.zh })
+    }
+
+    /** The next sentence can be translated before the previous one is polished: the polish still lands in place. */
+    @Test
+    fun aLatePolishReplacesItsOwnSentenceNotTheNewestOne() {
+        val b = CaptionBoard()
+        assertTrue(b.accept(cap(1, 1, true, zh = "快速1")))
+        assertTrue(b.accept(cap(2, 1, true, zh = "第二句")))
+        assertTrue(b.accept(cap(1, 2, true, zh = "精修1")))
+        assertEquals(listOf("精修1", "第二句"), b.snapshot().map { it.zh })
     }
 }

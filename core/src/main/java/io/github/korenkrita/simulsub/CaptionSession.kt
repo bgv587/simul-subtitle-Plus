@@ -31,6 +31,10 @@ interface SessionPrefs {
     /** DIY: 译文检查可以单独一套接口地址和 key；留空则复用翻译那套。 */
     val judgeUrl: String
     fun judgeKey(): String?
+    /** Hybrid 精修：定稿先用快速译文，再由第二个翻译器润色替换。 */
+    val hybridOn: Boolean
+    /** 精修模型 ID；空 = 复用翻译模型。 */
+    val refineModel: String
     /** DIY: 断句参数（毫秒）——停顿多久算一句、一句话最多多久。 */
     val endSilenceMs: Int
     val maxUtteranceMs: Int
@@ -213,10 +217,12 @@ class CaptionSession(private val host: SessionHost) {
             val jevEnds = prefs.jevOn; val jevCheck = prefs.jevCheck
             val checkJev = jevCheck && prefs.jevCheckJev
             val wantJev = jevEnds || checkJev
+            // Hybrid's final-pass thread is fixed for the session, like the Jev switches
+            val hybrid = prefs.hybridOn
             // a change from here on is seen by the snapshot below or rebuilt after the start
             val order = SetupOrder<ByokService, ByokTranslator.ThinkingOff?>(cancelLock).also { this.order = it }
             val v0 = order.version()
-            val s0 = Snap(prefs, wantJev)
+            val s0 = Snap(prefs, wantJev, hybrid = hybrid)
             if (s0.byok == null || s0.byok.model.isEmpty()) {
                 setStatus("⚠ LLM API 还没填完整（地址、模型 ID），请到设置「翻译」里填好"); host.logWarn("byok incomplete"); return
             }
@@ -239,6 +245,7 @@ class CaptionSession(private val host: SessionHost) {
             sl?.write(mapOf("ev" to "session_start", "app" to host.appVersion,
                 "jev_requested" to wantJev, "jev_ends" to jevEnds, "jev_check" to jevCheck,
                 "jev_check_jev" to checkJev, "final_only" to prefs.finalOnly,
+                "hybrid" to hybrid, "refine_model" to s0.refineModel,
                 "mt_engine" to "byok",
                 "load_ms" to (t2 - t0)) + host.deviceInfo(s0.byok?.url) + s0.log())
 
@@ -375,7 +382,27 @@ class CaptionSession(private val host: SessionHost) {
                 val noJev = listOfNotNull("智能断句".takeIf { jevEnds && jev == null }, "译文检查".takeIf { checkJev && jev == null })
                 if (noJev.isNotEmpty()) notices += "⚠ 所选 Jev 服务需要 key：${noJev.joinToString("、")}没有生效"
                 if (jevCheck && !checkJev && judge == null) notices += "⚠ 译文检查没有生效：设置里没填校验模型"
-                return Built(Setup(mt, s.scene, s.source, s.target, judge, endsJudge, s.dedupe, s.contextN, version),
+                // Hybrid 精修：同一个服务地址和 key，默认用翻译模型，也可以换一个更好的通用模型。
+                // qwen-mt 是翻译专用协议，拿它做「原文+初译→润色」不合适，必须让用户填一个通用模型。
+                val refiner: Mt? = if (!s.hybrid) null
+                else if (used.qwenMt && s.refineModel.isEmpty()) {
+                    notices += "⚠ Hybrid 精修需要通用模型：请在「精修模型」里填一个（例如 qwen3.7-plus），或关掉 Hybrid"
+                    null
+                } else {
+                    val model = s.refineModel.ifEmpty { used.model }
+                    val rs = if (model == used.model) used else used.copy(model = model)
+                    if (rs.qwenMt) {
+                        notices += "⚠ 精修模型不能用 qwen-mt（翻译专用协议），请换一个通用模型"
+                        null
+                    } else {
+                        // a different model was never probed: no switch is sent, it may think (and be slow)
+                        val variant = if (model == used.model) mt.thinkingOff else null
+                        if (variant == null && model != used.model) notices += "⚠ 精修模型没测过怎么关闭思考，可能较慢"
+                        ByokTranslator(rs, refineSystem(s.scene, s.source, s.target), variant, maxTokens = mtMaxTokens(s.target))
+                    }
+                }
+                return Built(Setup(mt, s.scene, s.source, s.target, judge, endsJudge, s.dedupe, s.contextN, version,
+                    refiner = refiner),
                     notices.joinToString("  ·  "), used, ev)
             }
             /** Log a built setup that is now in use: its BYOK details, and [change] = also as a config_change of [s]. */
@@ -393,7 +420,7 @@ class CaptionSession(private val host: SessionHost) {
             var built = make(s0, v0, wait = true)
             while (!stopping && (built == null || !order.publish(v) { true })) {
                 v = order.version()
-                val s = Snap(prefs, wantJev, firstSnap.byok)
+                val s = Snap(prefs, wantJev, firstSnap.byok, hybrid)
                 if (s.byok == null || s.byok.model.isEmpty()) return
                 firstSnap = s
                 built = make(s, v, wait = true)
@@ -430,6 +457,8 @@ class CaptionSession(private val host: SessionHost) {
                 endsJudge = first.endsJudge,
                 judgeEnds = jevEnds,
                 checkTranslations = jevCheck,
+                hybrid = hybrid,
+                refiner = first.refiner,
                 dedupeJoin = first.dedupeJoin,
                 previousSentences = first.previousSentences,
                 setupVersion = first.version,
@@ -456,7 +485,7 @@ class CaptionSession(private val host: SessionHost) {
                 try {
                     val v = order.version()
                     if (v == published || stopping) return@Runnable
-                    val s = Snap(prefs, wantJev, inUse)
+                    val s = Snap(prefs, wantJev, inUse, hybrid)
                     // BYOK is only switched by "保存", which checks the fields; a half-filled one keeps the current setup
                     if (s.byok == null || s.byok.model.isEmpty()) return@Runnable
                     val b = make(s, v, wait = false) ?: return@Runnable
@@ -621,7 +650,8 @@ class CaptionSession(private val host: SessionHost) {
         log?.write(mapOf("ev" to "caption", "seg" to c.segmentId, "rev" to c.revision, "source_rev" to c.sourceRevision,
             "final" to c.isFinal, "ja" to c.ja,
             "zh" to c.zh, "audio_ms" to t.audioMs, "wait_ms" to t.segmentWaitMs, "asr_q_ms" to t.asrQueueMs, "asr_ms" to t.asrMs,
-            "mt_q_ms" to t.mtQueueMs, "mt_ms" to t.mtMs, "check_ms" to t.checkMs, "done_ms" to t.mtDoneMs, "hal" to !c.timeEstimated))
+            "mt_q_ms" to t.mtQueueMs, "mt_ms" to t.mtMs, "check_ms" to t.checkMs, "refine_ms" to t.refineMs,
+            "done_ms" to t.mtDoneMs, "hal" to !c.timeEstimated))
         if (board.accept(c)) refresh()
         val origin = audioStartAt
         if (c.isFinal && origin != null && c.audioEndAt > 0 && (c.ja.isNotBlank() || c.zh.isNotBlank())) {
@@ -729,12 +759,16 @@ class CaptionSession(private val host: SessionHost) {
      * The settings a [Setup] is built from, read once so a setup never mixes two states of the preferences.
      * [log] leaves out the keys.
      */
-    private class Snap(prefs: SessionPrefs, wantJev: Boolean, fallback: ByokService? = null) {
+    private class Snap(prefs: SessionPrefs, wantJev: Boolean, fallback: ByokService? = null,
+                       /** fixed when the session started: Hybrid's thread exists only if it was on then */
+                       val hybrid: Boolean = false) {
         val scene = prefs.scene
         val source = prefs.sourceLang
         val target = prefs.targetLang
         val dedupe = prefs.dedupeJoin
         val contextN = if (prefs.contextOn) prefs.contextSentences else 0
+        /** 精修模型；空 = 复用翻译模型 */
+        val refineModel = prefs.refineModel.trim()
         // the BYOK fields from one read; an unfilled profile in settings keeps the service already in use
         val byok = prefs.byokService()?.takeIf { it.model.isNotEmpty() } ?: fallback
         val provider = prefs.jevProvider
@@ -749,6 +783,7 @@ class CaptionSession(private val host: SessionHost) {
         fun log() = mapOf("scene" to scene.label, "source_lang" to (source?.code ?: "auto"), "target_lang" to target.stored,
             "jev" to jevKey?.let { provider.name }, "jev_model" to jevKey?.let { provider.model },
             "dedupe_join" to dedupe, "context_sentences" to contextN,
+            "hybrid" to hybrid, "refine_model" to refineModel.ifEmpty { null },
             "mt_model" to byok?.model, "mt_url" to byok?.url)
     }
 
@@ -758,7 +793,7 @@ class CaptionSession(private val host: SessionHost) {
          * then bumps byokSaved, so a half-saved address or model never becomes a setup. jevKey:* is matched apart.
          */
         private val setupKeys = setOf("scene", "scenes", "contextOn", "contextSentences", "dedupeJoin", "jevProvider",
-            "sourceLang", "targetLang")
+            "sourceLang", "targetLang", "refineModel")
         // Apple silicon: four of the performance cores (M4 Pro: a 7 s recognition 53 -> 44 ms against 2 threads; 6 gave
         // 41 ms), and four threads on a Windows PC too. 8 Gen 3 (1×X4 + 5×A720 + 2×A520): four threads fit on the big
         // cores; not measured on a phone.

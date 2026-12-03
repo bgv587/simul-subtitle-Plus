@@ -110,6 +110,10 @@ Simul Subtitle builds on these open-source projects:
 
 The optional **Smart Sentence Segmentation** and **Translation Verification** features can use **[Jev](https://typesafe.ai)** through the keyless free OpenCode Zen endpoint (off by default), or your own OpenAI-compatible LLM for verification (see [docs/jev.md](docs/jev.md)).
 
+**Hybrid polish** (off by default) shows the fast translation as the final caption first, then rewrites it from the source and the draft with a second LLM pass and replaces the line. It reuses the translation endpoint and key; the polish model can be a different, better model.
+
+On Windows 11, the audio source can be set to a single app instead of the whole output device (process loopback): only that app and its child processes are transcribed.
+
 ---
 
 License: [MIT](LICENSE). Bundled models and third-party libraries remain under their respective licenses.

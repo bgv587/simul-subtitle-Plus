@@ -506,6 +506,28 @@ fun byokUser(text: String, notes: List<String> = emptyList(), previous: List<Str
 }
 
 /**
+ * Hybrid 精修 system message: fixed for the session so prefix caching works. The fast translation is already on
+ * screen; this pass only improves it from the source, so it must not retell or add anything.
+ */
+fun refineSystem(scene: Scene, source: Lang?, target: Target): String = buildString {
+    val src = source?.zh ?: "外语"
+    append("你在润色实时字幕的译文。用户已经看到一版初译，现在请根据${src}原文把它改得更好：")
+    append("修正误译、漏译、否定和语气，让${target.zh}自然口语化；保留人名和专有名词，不补充原文没有的内容。")
+    append("初译已经正确自然时原样输出。只输出润色后的译文，不要解释、不要输出原文、不要加引号或标记。")
+    scene.background?.let { append("\n\n背景：" + if (source == Lang.JA || it != Scene.VTUBER.background) it else it.replace("日本虚拟主播", "虚拟主播")) }
+    val terms = scene.termsFor(target)
+    if (terms.isNotEmpty()) append("\n\n术语（原文出现时必须这样译）：" + terms.joinToString("、") { "${it.first}→${it.second}" })
+}
+
+/** Hybrid 精修 user message: the source, the fast translation it should improve, and the context it was translated with. */
+fun refineUser(sourceText: String, draft: String, previous: List<String> = emptyList()): String = buildString {
+    if (previous.isNotEmpty()) append("【前文】\n" + previous.joinToString("\n") + "\n\n")
+    append("【原文】\n").append(sourceText.trim())
+    append("\n\n【初译】\n").append(draft.trim())
+    append("\n\n只输出润色后的译文。")
+}
+
+/**
  * The user's own OpenAI-compatible service (BYOK), the only translator: streamed, so that a slow or queued request is
  * noticed early. No translated text within [firstContentMs] fails the caption, the call ends [deadlineMs] after
  * sending, the caption shows the whole sentence at once, no retry and no fallback: a failure is a failed caption,

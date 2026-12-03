@@ -769,7 +769,7 @@ class MainActivity : Activity() {
         root.removeAllViews()
         val running = CaptionService.running
         translateRunning = running
-        if (running) root.addView(note("字幕正在运行：内容类型、结合上文、去掉重复的字、LLM API（切换配置或点保存后）从下一句开始生效；智能断句和检查译文（含是否走 Jev）从下次开始字幕时生效；显示方式马上生效。"), LinearLayout.LayoutParams(
+        if (running) root.addView(note("字幕正在运行：内容类型、结合上文、去掉重复的字、LLM API（切换配置或点保存后）、精修模型从下一句开始生效；智能断句、检查译文（含是否走 Jev）和 Hybrid 开关从下次开始字幕时生效；显示方式马上生效。"), LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (12 * dpx).toInt() })
 
         // -- the LLM API the captions are translated with
@@ -912,6 +912,31 @@ class MainActivity : Activity() {
         }
         checkSwitch.setOnCheckedChangeListener { _, on -> prefs.jevCheck = on; renderCheck() }
         renderCheck()
+
+        // -- Hybrid 精修：定稿先上快速译文，再让模型润色替换
+        box = group(root, "Hybrid 精修（可选，需要联网）")
+        box.addView(hint("定稿先显示快速译文，整句说完后再让模型润色一遍并替换。适合用快速模型出字、好模型修质量；每句会多一次请求。"))
+        switchRow(box, "整句说完后再润色", "快速译文立即上屏；定稿后把原文和初译一起交给精修模型，改好就替换这一句。润色失败或没有变化时保留快速译文。",
+            prefs.hybridOn) { prefs.hybridOn = it; main.post { renderTranslate() } }
+        if (prefs.hybridOn) {
+            box.addView(label("精修模型（留空则用上面的翻译模型）"))
+            val refineInput = android.widget.EditText(this).apply {
+                hint = "例如 qwen3.7-plus"
+                isSingleLine = true; textSize = 16f; setText(prefs.refineModelSetting)
+                setTextColor(getColor(R.color.text)); importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            box.addView(refineInput)
+            val refineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+            refineRow.addView(MaterialButton(this).apply {
+                text = "保存模型"; textSize = 16f
+                setOnClickListener {
+                    prefs.refineModelSetting = refineInput.text.toString()
+                    Toast.makeText(this@MainActivity, "已保存，下一句起生效", Toast.LENGTH_SHORT).show()
+                }
+            })
+            box.addView(refineRow)
+            box.addView(hint("精修复用上面的服务地址、API Key 和高级设置。换成别的模型后没测过怎么关闭思考，可能慢一些。开关下次开始字幕时生效；模型在运行中改，从下一句起生效。"))
+        }
     }
 
     /** The running BYOK test, so a second tap, a new render or leaving the screen does not show a stale result. */

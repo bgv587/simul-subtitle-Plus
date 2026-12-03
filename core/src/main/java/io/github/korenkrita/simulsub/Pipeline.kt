@@ -47,6 +47,8 @@ data class Timing(
     val mtDoneMs: Long,
     /** the Jev mistranslation call of a final (0 without Jev); a retranslation it asked for is in [mtMs] */
     val checkMs: Long = 0,
+    /** the Hybrid polish pass of a final (0 when Hybrid is off or the fast line was kept) */
+    val refineMs: Long = 0,
 )
 
 interface Asr {
@@ -146,6 +148,12 @@ class Setup(
     /** finished sentences given as context; 0 = none */
     val previousSentences: Int = Pipeline.PREVIOUS_SENTENCES,
     val version: Int = 0,
+    /**
+     * Hybrid 精修: after a final's fast translation is shown, this second translator rewrites it from the source and
+     * the first draft. Null = no polish (Hybrid off, or its model is not configured). It runs on the final-pass thread,
+     * so finals stay in order; a failed polish keeps the fast line.
+     */
+    val refiner: Mt? = null,
 )
 
 /**
@@ -203,6 +211,10 @@ class Pipeline(
     previousSentences: Int = PREVIOUS_SENTENCES,
     /** Also ask [judge] to check every final translation (off by default: little gain in logs, adds time per final). */
     private val checkTranslations: Boolean = false,
+    /** Hybrid 精修: the final-pass thread runs, and a final's fast line is shown before its polish. Fixed per session. */
+    private val hybrid: Boolean = false,
+    /** The first setup's Hybrid translator (see [Setup.refiner]). */
+    refiner: Mt? = null,
     /** [Setup.version] of the constructor's settings (the first setup) */
     setupVersion: Int = 0,
     /** Raw session events (asr / mt / jev) for the session log. Called on worker threads; must not block. */
@@ -216,7 +228,8 @@ class Pipeline(
     private class MtJob(val q: Queued, val ja: String, val asrStartAt: Long, val asrEndAt: Long, val setup: Setup)
 
     /** The setup new segments take; see [Setup]. The constructor's settings are the first one. */
-    @Volatile private var current = Setup(mt, scene, source, target, judge, endsJudge, dedupeJoin, previousSentences, setupVersion)
+    @Volatile private var current = Setup(mt, scene, source, target, judge, endsJudge, dedupeJoin, previousSentences,
+        setupVersion, refiner)
     /** Every setup a pipeline worker may still call (current + those of segments in flight), so [stop] cancels all. */
     private val live: MutableSet<Setup> = java.util.concurrent.ConcurrentHashMap.newKeySet<Setup>().apply { add(current) }
     /** The setup each recent segment took (ASR thread writes, MT / check threads read through their jobs). */
@@ -235,7 +248,7 @@ class Pipeline(
             live.add(s)
             current = s
         }
-        if (!running) { s.mt.cancel(); cancelJudges(s) } // stop() ran meanwhile and did not see it
+        if (!running) { s.mt.cancel(); s.refiner?.takeIf { it !== s.mt }?.cancel(); cancelJudges(s) } // stop() ran meanwhile and did not see it
         return true
     }
     /** Cancels a setup's judges; one client serving both switches is cancelled once. */
@@ -315,14 +328,15 @@ class Pipeline(
             // The session switches decide whether these run at all (both are fixed for the session); a setup whose
             // endsJudge is null (sentence ends by pauses) simply finds nothing to ask and pauses the feature.
             if (judgeEnds) Thread(guarded(::judgeLoop), "jpsub-jev") else null,
-            if (checkTranslations) Thread(guarded(::checkLoop), "jpsub-check") else null,
+            // check and Hybrid share one thread: a final's check, then its polish, in segment order
+            if (checkTranslations || hybrid) Thread(guarded(::finalPassLoop), "jpsub-final") else null,
         ).onEach { it.start() }
     }
 
     /** Non-blocking. Results produced after this call are discarded. */
     fun stop() {
         synchronized(lock) { running = false }
-        live.forEach { it.mt.cancel(); cancelJudges(it) }
+        live.forEach { it.mt.cancel(); it.refiner?.takeIf { r -> r !== it.mt }?.cancel(); cancelJudges(it) }
         threads.forEach { it.interrupt() }
     }
 
@@ -700,25 +714,51 @@ class Pipeline(
     private var inCheck = 0
 
     /**
-     * With [checkTranslations], every final goes through here in order (also one that is not checked, so a later
-     * segment never overtakes an earlier one on the board). The MT thread meanwhile goes on with the next segments.
+     * The final pass, in segment order: the Jev check (when enabled), then the Hybrid polish (when enabled). One thread
+     * for both, so a later segment never overtakes an earlier one on the board. The MT thread meanwhile goes on with
+     * the next segments.
      */
-    private fun checkLoop() {
+    private fun finalPassLoop() {
         while (running && !failed) {
             val c = synchronized(lock) { checkQueue.pollFirst() } ?: run { Thread.sleep(10); null } ?: continue
             val job = c.j.q.job
-            var checkMs = 0L; var retryMs = 0L
-            val zh = if (c.needsCheck) checked(c.j, c.zh, c.previous, { checkMs = it }, { retryMs = it }) else c.zh
+            var checkMs = 0L; var retryMs = 0L; var refineMs = 0L
+            val checkedText = if (c.needsCheck) checked(c.j, c.zh, c.previous, { checkMs = it }, { retryMs = it }) else c.zh
+            val zh = if (hybrid) refined(c.j, checkedText, c.previous, { refineMs = it }) else checkedText
             if (!running || failed) return
             val end = clock()
-            // the interim line took the final's revision; the final goes out as revision + 1
-            onCaption(caption(c.j, true, job.revision + 1, zh, c.start, end, c.mtMs + retryMs, checkMs))
+            // with Hybrid a real fast line already went up as this segment's final: only a changed text replaces it.
+            // A failed/empty final was not shown at once, so its result (the failure line) goes up here.
+            if (!(hybrid && c.needsCheck) || zh != c.zh) {
+                // the interim line took the final's revision; the final goes out as revision + 1
+                onCaption(caption(c.j, true, job.revision + 1, zh, c.start, end, c.mtMs + retryMs, checkMs, refineMs))
+            }
             val backlog = synchronized(lock) {
                 pendingFinalAudioMs -= audioMs(job); inCheck--; inFlightFinals--
                 pendingFinals() + inFlightFinals
             }
             onBacklog(backlog)
         }
+    }
+
+    /**
+     * Hybrid 精修: rewrite a final's fast translation from the source and that draft. A failed or empty answer keeps
+     * [zh]; the caller only publishes a replacement when the text really changed.
+     */
+    private fun refined(j: MtJob, zh: String, previous: List<String>, refineMs: (Long) -> Unit): String {
+        val refiner = j.setup.refiner ?: return zh
+        if (zh.isEmpty()) return zh
+        val prompt = refineUser(j.ja, zh, previous)
+        val t0 = clock()
+        val r = refiner.translate(prompt)
+        refineMs(clock() - t0)
+        log(mapOf("ev" to "refine", "seg" to j.q.job.segmentId, "rev" to j.q.job.revision, "prompt" to prompt,
+            "request" to r?.request, "raw" to r?.raw, "http" to r?.http, "error" to r?.error,
+            "output_tokens" to r?.outputTokens, "ms" to clock() - t0, "setup" to j.setup.version))
+        if (!running) return zh
+        if (r != null && r.error != "cancelled")
+            onService(false, ServiceCall(r.usable, r.http ?: 0, r.error, null, j.setup.version))
+        return r?.takeIf { it.usable }?.text?.trim()?.takeIf { it.isNotEmpty() } ?: zh
     }
 
     private fun mtLoop() {
@@ -754,10 +794,15 @@ class Pipeline(
                 zh = if (j.setup.target.alreadyIn(j.ja)) j.ja else "[翻译失败] ${j.ja}"
             }
             val end = clock()
-            if (job.isFinal && checkTranslations) {
+            if (job.isFinal && (checkTranslations || hybrid)) {
                 val real = r?.takeIf { it.usable } != null && zh.isNotEmpty()
-                // live mode shows the first translation while Jev checks it; "only finished sentences" hides it
-                if (real) onCaption(caption(j, false, job.revision, zh, start, end, end - start))
+                if (real) {
+                    // Hybrid shows the fast translation as this segment's final at once; the final pass replaces it.
+                    // Check-only keeps the old behaviour: an interim line below the finished sentences while Jev works.
+                    onCaption(caption(j, hybrid, job.revision, zh, start, end, end - start))
+                }
+                // every final goes through the final pass, also a failed or empty one, so a later segment never
+                // overtakes an earlier one on the board
                 synchronized(lock) { inCheck++; checkQueue.addLast(ToCheck(j, zh, real, start, end - start, ctx)) }
                 continue
             }
@@ -771,7 +816,8 @@ class Pipeline(
         }
     }
 
-    private fun caption(j: MtJob, final: Boolean, revision: Int, zh: String, start: Long, end: Long, mtMs: Long, checkMs: Long = 0): Caption {
+    private fun caption(j: MtJob, final: Boolean, revision: Int, zh: String, start: Long, end: Long, mtMs: Long,
+                        checkMs: Long = 0, refineMs: Long = 0): Caption {
         val job = j.q.job
         return Caption(
             job.segmentId, revision, final, j.ja, zh.trim(),
@@ -784,6 +830,7 @@ class Pipeline(
                 mtMs = mtMs,
                 mtDoneMs = end - job.audioEndAt,
                 checkMs = checkMs,
+                refineMs = refineMs,
             ),
             job.audioEndAt,
             job.timeEstimated,
@@ -942,8 +989,9 @@ class Pipeline(
 }
 
 /**
- * What the overlay shows: finished sentences, which never change once shown, and below them one separate draft
- * line for the sentence still being spoken. A draft never replaces or pushes out a final.
+ * What the overlay shows: finished sentences, and below them one separate draft line for the sentence still being
+ * spoken. A draft never replaces or pushes out a final. A final may be replaced by a newer revision of the same
+ * segment (Hybrid 精修: the fast line stays on screen while the polish runs, then the polished text replaces it).
  * The oldest final leaves only while there are more than [minFinals] finals AND their Chinese text is longer than
  * [maxChars] code points (drafts and Japanese are not counted).
  * Guards: newer revisions only, nothing after a segment's final, no late drafts of older segments.
@@ -957,8 +1005,15 @@ class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var m
     /** @return true if the board changed */
     @Synchronized
     fun accept(c: Caption): Boolean {
-        // a segment at or before the newest final is done: no second final, no late draft, also after it was trimmed
-        if (c.segmentId <= lastFinal) return false
+        // a segment after the newest final opens a new line; an older one may still be polished (Hybrid runs behind)
+        if (c.segmentId <= lastFinal) {
+            if (!c.isFinal || c.zh.isEmpty()) return false
+            val i = finals.indexOfLast { it.segmentId == c.segmentId }
+            // a trimmed sentence is gone for good; the same or an older revision is late
+            if (i < 0 || c.revision <= finals[i].revision) return false
+            finals[i] = c
+            return true
+        }
         val d = draft
         if (c.isFinal) {
             if (d != null && d.segmentId <= c.segmentId) draft = null

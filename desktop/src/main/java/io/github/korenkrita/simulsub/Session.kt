@@ -2,6 +2,35 @@ package io.github.korenkrita.simulsub
 
 import androidx.compose.runtime.mutableStateOf
 import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** Audio source values stored in Prefs.captureMode. */
+const val CAPTURE_DEVICE = "device"
+const val CAPTURE_APP = "app"
+
+/** One app in sysaudio --list: a process with an audio session on the default output device. */
+data class AudioApp(val pid: Int, val name: String, val state: String) {
+    val active: Boolean get() = state == "active"
+    val label: String get() = if (active) "$name（$pid，正在出声）" else "$name（$pid）"
+}
+
+/**
+ * The apps sysaudio can capture one of. Reads `sysaudio --list` (JSON lines); empty when it cannot be run, so the
+ * settings dialog can say so instead of failing. [sysaudio] is the helper next to the app (or in the repo build).
+ */
+fun listAudioApps(sysaudio: File): List<AudioApp> = runCatching {
+    val p = ProcessBuilder(sysaudio.path, "--list").redirectError(ProcessBuilder.Redirect.DISCARD).start()
+    val lines = p.inputStream.bufferedReader().use { it.readLines() }
+    if (!p.waitFor(8, TimeUnit.SECONDS)) { p.destroy(); return@runCatching emptyList() }
+    lines.mapNotNull { line ->
+        runCatching {
+            val o = org.json.JSONObject(line)
+            AudioApp(o.getInt("pid"), o.getString("name"), o.optString("state", "active"))
+        }.getOrNull()
+    }.filter { it.pid > 0 && it.name.isNotEmpty() }
+        .distinctBy { it.pid }
+        .sortedWith(compareBy({ !it.active }, { it.name.lowercase() }))
+}.getOrDefault(emptyList())
 
 /** What the caption window shows; written on the UI thread, read by Compose. */
 class OverlayState {
@@ -78,9 +107,23 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
             override fun close() {}
             override fun cancel() {}
         }
+        // one app and its child processes; anything else on the machine is left out. The saved pid is refreshed when
+        // the app was restarted since it was chosen: match the name among the apps that have an audio session now.
+        val appPid = if (prefs.captureMode == CAPTURE_APP && prefs.capturePid > 0) {
+            val saved = prefs.capturePid
+            val apps = listAudioApps(sysaudio)
+            if (apps.any { it.pid == saved }) saved
+            else apps.firstOrNull { it.name == prefs.captureApp }?.pid ?: saved
+        } else 0
+        val args = buildList {
+            add(sysaudio.path)
+            if (appPid > 0) { add("--pid"); add(appPid.toString()) }
+        }
+        log?.write(mapOf("ev" to "capture_source", "mode" to prefs.captureMode,
+            "pid" to appPid.takeIf { it > 0 }, "app" to prefs.captureApp.takeIf { appPid > 0 }))
         // launched and published under the hook's lock: the hook either ends this child or this sees it ran
         val p = synchronized(launchLock) {
-            if (quitting) null else ProcessBuilder(sysaudio.path).redirectError(ProcessBuilder.Redirect.PIPE).start().also { child = it }
+            if (quitting) null else ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.PIPE).start().also { child = it }
         } ?: return openAudio(log) // quitting now: the source that ends at once
         // its messages (permission refused, no tap) explain an early exit: keep the last ones
         val errTail = java.util.concurrent.ConcurrentLinkedDeque<String>()
@@ -106,7 +149,8 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
             override fun endReason(): String {
                 val code = p.waitFor()
                 log?.write(mapOf("ev" to "capture_end", "exit" to code, "stderr" to errTail.joinToString("\n")))
-                return "⚠ 系统声音采集停止了（退出码 $code）" + (errTail.lastOrNull()?.let { "：$it" } ?: "")
+                return (if (prefs.captureMode == CAPTURE_APP) "⚠ 所选应用的声音采集停止了（退出码 $code）"
+                        else "⚠ 系统声音采集停止了（退出码 $code）") + (errTail.lastOrNull()?.let { "：$it" } ?: "")
             }
             override fun close() { child = null; p.destroy() }
             override fun cancel() = p.destroy() // the reader sees EOF

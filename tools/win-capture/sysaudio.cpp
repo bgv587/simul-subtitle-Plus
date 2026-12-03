@@ -1,20 +1,51 @@
-// Captures what Windows plays on the default output device (WASAPI loopback) and writes it to stdout as 16 kHz mono
-// float32 little-endian, the format the pipeline's Segmenter takes (the same as tools/mac-capture's sysaudio).
-//   sysaudio.exe [seconds]     stops after <seconds> (default: until the reader goes away or the process is ended)
+// Captures what Windows plays and writes it to stdout as 16 kHz mono float32 little-endian, the format the
+// pipeline's Segmenter takes.
+//
+//   sysaudio.exe [seconds]                 default output device (WASAPI loopback)
+//   sysaudio.exe --pid <pid> [seconds]     one process and its child processes (Windows 11 process loopback)
+//   sysaudio.exe --list                    one JSON object per line for apps with an audio session (pid, name, state)
+//
 // Loopback delivers nothing while nothing plays: the gaps are written as silence, so that the stream keeps real time
 // and a sentence that ends with the sound still ends. A change of the default device (headphones in or out) is
-// followed. Every 5 s stderr says how much sound arrived (packets, silent ones, peak), to tell "nothing plays on this
-// device" from a fault. Build (MSVC, static runtime): cl /nologo /O2 /EHsc /MT sysaudio.cpp ole32.lib
+// followed for device capture. Every 5 s stderr says how much sound arrived (packets, silent ones, peak), to tell
+// "nothing plays" from a fault.
+//
+// Build (MSVC, static runtime): cl /nologo /O2 /EHsc /MT sysaudio.cpp ole32.lib mmdevapi.lib
 #define WIN32_LEAN_AND_MEAN
 #define _USE_MATH_DEFINES
+#include <sdkddkver.h>
+// Process loopback (Win11) is declared only for this target version; the runtime check is the activation's HRESULT.
+#if !defined(NTDDI_WIN10_FE)
+#error "sysaudio needs the Windows SDK 10.0.20348 or newer (process loopback)"
+#endif
+#ifndef NTDDI_VERSION
+#define NTDDI_VERSION NTDDI_WIN10_FE
+#elif NTDDI_VERSION < NTDDI_WIN10_FE
+#undef NTDDI_VERSION
+#define NTDDI_VERSION NTDDI_WIN10_FE
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #include <windows.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <audiopolicy.h>
 #include <functiondiscoverykeys_devpkey.h>
+#include <roapi.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <map>
+#include <string>
 #include <vector>
+#include <algorithm>
+
+#ifndef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
+#define VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK L"VAD\\Process_Loopback"
+#endif
 
 static const double OUT_RATE = 16000;
 static HANDLE out;
@@ -71,28 +102,15 @@ struct Resampler {
     }
 };
 
-/** One loopback stream on the current default device; false when the device went away (start again). */
-static bool capture(double seconds, ULONGLONG started) {
-    IMMDeviceEnumerator* devices = nullptr;
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
-                                  (void**)&devices);
-    if (FAILED(hr)) fail("MMDeviceEnumerator", hr);
-    IMMDevice* device = nullptr;
-    hr = devices->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-    if (FAILED(hr)) fail("GetDefaultAudioEndpoint (no output device?)", hr);
-    IAudioClient* client = nullptr;
-    hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client);
-    if (FAILED(hr)) fail("IAudioClient", hr);
-    WAVEFORMATEX* format = nullptr;
-    hr = client->GetMixFormat(&format);
-    if (FAILED(hr)) fail("GetMixFormat", hr);
+/** Reads [client] until the stream ends, filling gaps with silence. [followDevice]: the default device may change. */
+static bool runCapture(IAudioClient* client, WAVEFORMATEX* format, double seconds, ULONGLONG started, bool followDevice) {
     bool isFloat = format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
         (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
          ((WAVEFORMATEXTENSIBLE*)format)->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
     int channels = format->nChannels, bits = format->wBitsPerSample;
     if (!(isFloat && bits == 32) && !(!isFloat && (bits == 16 || bits == 32))) fail("mix format", E_FAIL);
-    hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000 /* 200 ms */, 0, format,
-                            nullptr);
+    HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000 /* 200 ms */, 0,
+                                    format, nullptr);
     if (FAILED(hr)) fail("IAudioClient::Initialize", hr);
     IAudioCaptureClient* cap = nullptr;
     hr = client->GetService(__uuidof(IAudioCaptureClient), (void**)&cap);
@@ -100,18 +118,6 @@ static bool capture(double seconds, ULONGLONG started) {
     hr = client->Start();
     if (FAILED(hr)) fail("IAudioClient::Start", hr);
     double rate = format->nSamplesPerSec;
-    // the device's name as Windows' sound settings show it (UTF-8)
-    char name[256] = "?";
-    IPropertyStore* props = nullptr;
-    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
-        PROPVARIANT v; PropVariantInit(&v);
-        if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR)
-            WideCharToMultiByte(CP_UTF8, 0, v.pwszVal, -1, name, sizeof name, nullptr, nullptr);
-        PropVariantClear(&v); props->Release();
-    }
-    fprintf(stderr, "sysaudio: capturing \"%s\" %d Hz x %d (%s%d) -> 16 kHz mono\n", name, (int)rate, channels,
-            isFloat ? "float" : "int", bits);
-    fflush(stderr);
 
     Resampler rs(rate);
     std::vector<float> mono, result;
@@ -171,18 +177,274 @@ static bool capture(double seconds, ULONGLONG started) {
         if (seconds > 0 && (GetTickCount64() - started) / 1000.0 >= seconds) break;
     }
     client->Stop();
-    cap->Release(); client->Release(); CoTaskMemFree(format); device->Release(); devices->Release();
-    if (lost) { fprintf(stderr, "sysaudio: output device changed, following the new default\n"); fflush(stderr); }
+    cap->Release();
+    if (lost && followDevice) { fprintf(stderr, "sysaudio: output device changed, following the new default\n"); fflush(stderr); }
     return !lost;
 }
 
+/** One loopback stream on the current default device; false when the device went away (start again). */
+static bool captureDevice(double seconds, ULONGLONG started) {
+    IMMDeviceEnumerator* devices = nullptr;
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                  (void**)&devices);
+    if (FAILED(hr)) fail("MMDeviceEnumerator", hr);
+    IMMDevice* device = nullptr;
+    hr = devices->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    if (FAILED(hr)) fail("GetDefaultAudioEndpoint (no output device?)", hr);
+    IAudioClient* client = nullptr;
+    hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client);
+    if (FAILED(hr)) fail("IAudioClient", hr);
+    WAVEFORMATEX* format = nullptr;
+    hr = client->GetMixFormat(&format);
+    if (FAILED(hr)) fail("GetMixFormat", hr);
+    // the device's name as Windows' sound settings show it (UTF-8)
+    char name[256] = "?";
+    IPropertyStore* props = nullptr;
+    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
+        PROPVARIANT v; PropVariantInit(&v);
+        if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR)
+            WideCharToMultiByte(CP_UTF8, 0, v.pwszVal, -1, name, sizeof name, nullptr, nullptr);
+        PropVariantClear(&v); props->Release();
+    }
+    fprintf(stderr, "sysaudio: capturing \"%s\" %d Hz x %d -> 16 kHz mono\n", name, (int)format->nSamplesPerSec,
+            format->nChannels);
+    fflush(stderr);
+    bool ok = runCapture(client, format, seconds, started, true);
+    client->Release(); CoTaskMemFree(format); device->Release(); devices->Release();
+    return ok;
+}
+
+/** COM handler for ActivateAudioInterfaceAsync; waits on [done] until Windows has the client (or an error). */
+class ActivationHandler : public IActivateAudioInterfaceCompletionHandler {
+public:
+    explicit ActivationHandler(HANDLE done) : done_(done) {}
+    HRESULT resultHr = E_FAIL;
+    IUnknown* result = nullptr;
+
+    HRESULT STDMETHODCALLTYPE ActivateCompleted(IActivateAudioInterfaceAsyncOperation* op) override {
+        IUnknown* unk = nullptr;
+        HRESULT hr = op->GetActivateResult(&resultHr, &unk);
+        if (SUCCEEDED(hr) && SUCCEEDED(resultHr)) result = unk;
+        else {
+            if (FAILED(hr)) resultHr = hr; // GetActivateResult itself failed
+            if (unk) unk->Release();
+        }
+        SetEvent(done_);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IActivateAudioInterfaceCompletionHandler)) {
+            *ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        LONG left = InterlockedDecrement(&refs_);
+        if (left == 0) delete this;
+        return (ULONG)left;
+    }
+
+private:
+    LONG refs_ = 1;
+    HANDLE done_;
+    ~ActivationHandler() = default;
+};
+
+/** A loopback client for [pid] and its child processes (Windows 11 process loopback). */
+static IAudioClient* activateProcess(DWORD pid) {
+    AUDIOCLIENT_ACTIVATION_PARAMS params = {};
+    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    params.ProcessLoopbackParams.TargetProcessId = pid;
+    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    pv.vt = VT_BLOB;
+    pv.blob.cbSize = sizeof(params);
+    pv.blob.pBlobData = (BYTE*)&params;
+
+    HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!done) fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
+    ActivationHandler* handler = new ActivationHandler(done);
+    IActivateAudioInterfaceAsyncOperation* op = nullptr;
+    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv,
+                                             handler, &op);
+    // no PropVariantClear: VT_BLOB would CoTaskMemFree the stack struct it points at
+    if (FAILED(hr)) {
+        handler->Release();
+        CloseHandle(done);
+        fail("ActivateAudioInterfaceAsync (process loopback needs Windows 11)", hr);
+    }
+    DWORD wait = WaitForSingleObject(done, 15000);
+    if (wait != WAIT_OBJECT_0) {
+        fprintf(stderr, "sysaudio: process loopback activation timed out\n");
+        fflush(stderr);
+        ExitProcess(1); // the process is ending; the handler and operation are left to the OS
+    }
+    IAudioClient* client = nullptr;
+    if (SUCCEEDED(handler->resultHr) && handler->result)
+        handler->result->QueryInterface(__uuidof(IAudioClient), (void**)&client);
+    HRESULT resultHr = handler->resultHr;
+    if (handler->result) handler->result->Release();
+    handler->Release();
+    op->Release();
+    CloseHandle(done);
+    if (FAILED(resultHr) || !client) fail("process loopback activation", resultHr);
+    return client;
+}
+
+/** Captures one process tree; a process that ended (stream invalidated) simply ends the capture. */
+static void captureProcess(DWORD pid, double seconds, ULONGLONG started) {
+    IAudioClient* client = activateProcess(pid);
+    WAVEFORMATEX* format = nullptr;
+    HRESULT hr = client->GetMixFormat(&format);
+    if (FAILED(hr)) fail("GetMixFormat (process loopback)", hr);
+    fprintf(stderr, "sysaudio: capturing process tree of pid %lu, %d Hz x %d -> 16 kHz mono\n", (unsigned long)pid,
+            (int)format->nSamplesPerSec, format->nChannels);
+    fflush(stderr);
+    runCapture(client, format, seconds, started, false);
+    client->Release();
+    CoTaskMemFree(format);
+}
+
+// ---- listing the apps that have an audio session ---------------------------------------------------------------
+
+static std::string utf8(const wchar_t* w) {
+    if (!w) return "";
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return "";
+    std::vector<char> buf((size_t)n);
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, buf.data(), n, nullptr, nullptr);
+    return std::string(buf.data());
+}
+
+static std::string processName(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return "";
+    wchar_t path[1024];
+    DWORD n = (DWORD)(sizeof path / sizeof path[0]);
+    std::string name;
+    if (QueryFullProcessImageNameW(h, 0, path, &n)) {
+        const wchar_t* base = wcsrchr(path, L'\\');
+        if (!base) base = wcsrchr(path, L'/');
+        name = utf8(base ? base + 1 : path);
+    }
+    CloseHandle(h);
+    return name;
+}
+
+static std::string jsonEscape(const std::string& s) {
+    std::string o;
+    o.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"': o += "\\\""; break;
+        case '\\': o += "\\\\"; break;
+        case '\n': o += "\\n"; break;
+        case '\r': o += "\\r"; break;
+        case '\t': o += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char buf[8];
+                snprintf(buf, sizeof buf, "\\u%04x", c);
+                o += buf;
+            } else o += (char)c;
+        }
+    }
+    return o;
+}
+
+static const char* stateName(AudioSessionState s) {
+    return s == AudioSessionStateActive ? "active" : s == AudioSessionStateInactive ? "inactive" : "expired";
+}
+
+/** One JSON line per app with a session on the default output device; the UI shows this list as the audio source. */
+static void listAudioApps() {
+    IMMDeviceEnumerator* devices = nullptr;
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                  (void**)&devices);
+    if (FAILED(hr)) fail("MMDeviceEnumerator", hr);
+    IMMDevice* device = nullptr;
+    hr = devices->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    if (FAILED(hr)) fail("GetDefaultAudioEndpoint (no output device?)", hr);
+    IAudioSessionManager2* manager = nullptr;
+    hr = device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&manager);
+    if (FAILED(hr)) fail("IAudioSessionManager2", hr);
+    IAudioSessionEnumerator* sessions = nullptr;
+    hr = manager->GetSessionEnumerator(&sessions);
+    if (FAILED(hr)) fail("GetSessionEnumerator", hr);
+
+    std::map<DWORD, std::pair<std::string, std::string>> byPid; // pid -> (name, state)
+    int count = 0;
+    sessions->GetCount(&count);
+    for (int i = 0; i < count; i++) {
+        IAudioSessionControl* ctl = nullptr;
+        if (FAILED(sessions->GetSession(i, &ctl)) || !ctl) continue;
+        IAudioSessionControl2* ctl2 = nullptr;
+        if (SUCCEEDED(ctl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctl2)) && ctl2) {
+            DWORD pid = 0;
+            AudioSessionState state = AudioSessionStateExpired;
+            ctl2->GetProcessId(&pid);
+            ctl2->GetState(&state);
+            if (pid != 0 && state != AudioSessionStateExpired) {
+                std::string st = stateName(state);
+                auto it = byPid.find(pid);
+                // keep the active state when several sessions of one process report differently
+                if (it == byPid.end() || (st == "active" && it->second.second != "active"))
+                    byPid[pid] = { processName(pid), st };
+            }
+            ctl2->Release();
+        }
+        ctl->Release();
+    }
+    sessions->Release();
+    manager->Release();
+    device->Release();
+    devices->Release();
+
+    std::vector<std::pair<DWORD, std::pair<std::string, std::string>>> apps(byPid.begin(), byPid.end());
+    std::sort(apps.begin(), apps.end(), [](const auto& a, const auto& b) {
+        if ((a.second.second == "active") != (b.second.second == "active")) return a.second.second == "active";
+        if (a.second.first != b.second.first) return a.second.first < b.second.first;
+        return a.first < b.first;
+    });
+    for (const auto& a : apps) {
+        if (a.second.first.empty()) continue;
+        printf("{\"pid\":%lu,\"name\":\"%s\",\"state\":\"%s\"}\n", (unsigned long)a.first,
+               jsonEscape(a.second.first).c_str(), a.second.second.c_str());
+    }
+    fflush(stdout);
+}
+
 int main(int argc, char** argv) {
-    double seconds = argc > 1 ? atof(argv[1]) : 0;
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(hr)) fail("CoInitializeEx", hr);
+    HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) fail("RoInitialize", hr);
+
+    if (argc > 1 && (strcmp(argv[1], "--list") == 0 || strcmp(argv[1], "-l") == 0)) {
+        listAudioApps();
+        RoUninitialize();
+        return 0;
+    }
+
+    DWORD pid = 0;
+    int argi = 1;
+    if (argc > 2 && strcmp(argv[1], "--pid") == 0) {
+        pid = (DWORD)strtoul(argv[2], nullptr, 10);
+        argi = 3;
+    }
+    double seconds = argc > argi ? atof(argv[argi]) : 0;
     ULONGLONG started = GetTickCount64();
-    while (!capture(seconds, started)) Sleep(200);
-    CoUninitialize();
+    if (pid != 0) {
+        captureProcess(pid, seconds, started);
+    } else {
+        while (!captureDevice(seconds, started)) Sleep(200);
+    }
+    RoUninitialize();
     return 0;
 }

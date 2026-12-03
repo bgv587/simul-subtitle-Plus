@@ -45,7 +45,9 @@ import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -596,7 +598,7 @@ private val byokResult = mutableStateOf<String?>(null)
 @Composable
 private fun TranslateTab() {
     val running by CaptionService.runningState
-    if (running) Note("字幕正在运行：内容类型、结合上文、去掉重复的字、LLM API（切换配置或点保存后）从下一句开始生效；智能断句和检查译文（含是否走 Jev）从下次开始字幕时生效；显示方式马上生效。")
+    if (running) Note("字幕正在运行：内容类型、结合上文、去掉重复的字、LLM API（切换配置或点保存后）、精修模型从下一句开始生效；智能断句、检查译文（含是否走 Jev）和 Hybrid 开关从下次开始字幕时生效；显示方式马上生效。")
     Group("LLM API") { Byok(running); ByokAdvanced() }
     Group("内容") {
         Label("内容类型")
@@ -652,6 +654,42 @@ private fun TranslateTab() {
         SwitchRow("智能断句（Jev）", "在停顿处把刚识别的话发给 Jev 免费云端模型，问「这句说完了吗」：没说完就等下一段接上，少把一句话切成两半。关掉只按停顿切。需要联网；被限流时自动改按停顿切。下次开始字幕时生效。",
             prefs.jevOn) { prefs.jevOn = it }
     }
+    Group("音频来源（Windows）") {
+        val appMode = prefs.captureMode == CAPTURE_APP
+        Seg(listOf(false to "默认输出设备", true to "指定应用"), appMode) { on ->
+            prefs.setCapture(if (on) CAPTURE_APP else CAPTURE_DEVICE, 0, "")
+        }
+        if (appMode) {
+            if (prefs.capturePid > 0)
+                Hint("现在只抓「${prefs.captureApp}」（pid ${prefs.capturePid}）和它子进程的声音，其他应用的声音不会进字幕。应用退出后采集会停止。")
+            else Hint("还没有选应用：在下面选一个；没选之前仍按默认输出设备采集。")
+        } else Hint("采集默认播放设备上的所有声音。耳机和音箱切换时会自动跟随。")
+        var apps by remember { mutableStateOf<List<AudioApp>?>(null) }
+        var err by remember { mutableStateOf<String?>(null) }
+        var tick by remember { mutableIntStateOf(0) }
+        // sysaudio --list blocks (it starts a process): keep it off the UI thread
+        LaunchedEffect(tick) {
+            apps = null
+            val found = withContext(Dispatchers.IO) { listAudioApps(sysaudioFile) }
+            apps = found
+            err = if (found.isEmpty()) "没有找到正在使用默认输出设备的应用，或采集程序不可用。先让它播放一点声音，再点刷新。" else null
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (apps == null) "正在读取应用列表…" else "找到 ${apps!!.size} 个应用",
+                fontSize = 13.sp, color = C.text2)
+            Grow()
+            TextBtn("刷新") { tick++ }
+        }
+        val list = apps.orEmpty()
+        if (list.isNotEmpty()) {
+            Label("选择要采集的应用")
+            Dropdown(list.map { it.label }, list.indexOfFirst { it.pid == prefs.capturePid }) { i ->
+                val a = list[i]
+                prefs.setCapture(CAPTURE_APP, a.pid, a.name)
+            }
+        } else err?.let { Hint(it, C.err) }
+        Hint("列表只显示在默认输出设备上有声音会话的应用；浏览器标签页不能单独采集（整个浏览器算一个应用）。下次开始字幕时生效。")
+    }
     Group("译文检查（可选，需要联网）") {
         Hint("建议只在用 qwen-mt 这类单句翻译模型时才打开：它看不到上下文，容易把否定或转折翻反。用 qwen-flash 这类通用模型时通常不必开——每句会多一次请求，延迟约 +0.4 秒。")
         SwitchRow("检查译文", "每句译文出来后由模型再看一遍：有没有把意思译反、漏了否定、把比喻按字面直译。发现问题就带着提示重新翻译这一句。", prefs.jevCheck) { prefs.jevCheck = it }
@@ -686,6 +724,22 @@ private fun TranslateTab() {
                 }
             }
             Hint("只发送识别出的文字和译文，不发送声音。下次开始字幕时生效。")
+        }
+    }
+    Group("Hybrid 精修（可选，需要联网）") {
+        Hint("定稿先显示快速译文，整句说完后再让模型润色一遍并替换。适合用快速模型出字、好模型修质量；每句会多一次请求。")
+        SwitchRow("整句说完后再润色", "快速译文立即上屏；定稿后把原文和初译一起交给精修模型，改好就替换这一句。润色失败或没有变化时保留快速译文。",
+            prefs.hybridOn) { prefs.hybridOn = it }
+        if (prefs.hybridOn) {
+            var model by remember { mutableStateOf(prefs.refineModelSetting) }
+            Label("精修模型（留空则用上面的翻译模型）")
+            Field(model, { model = it }, "例如 qwen3.7-plus")
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Grow()
+                Btn("保存模型", primary = true) { prefs.refineModelSetting = model }
+            }
+            Hint("精修复用上面的服务地址、API Key 和高级设置。换成别的模型后没测过怎么关闭思考，可能慢一些。" +
+                "开关下次开始字幕时生效；模型在运行中改，从下一句起生效。")
         }
     }
 }

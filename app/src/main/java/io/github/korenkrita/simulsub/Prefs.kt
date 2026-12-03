@@ -165,6 +165,19 @@ class Prefs(ctx: Context) : SessionPrefs {
         if (key.isNullOrBlank()) remove("judgeKey") else putString("judgeKey", KeyBox.seal(key.trim()))
     }.apply()
 
+    /** Hybrid 精修：定稿先显示快速译文，再由精修模型润色替换。下次开始字幕时生效。 */
+    override var hybridOn: Boolean
+        get() = sp.getBoolean("hybridOn", false)
+        set(v) = sp.edit().putBoolean("hybridOn", v).apply()
+
+    /** 精修模型；空 = 复用翻译模型。运行中改了从下一句开始生效。 */
+    override val refineModel: String
+        get() = sp.getString("refineModel", "") ?: ""
+
+    var refineModelSetting: String
+        get() = refineModel
+        set(v) = sp.edit().putString("refineModel", v.trim()).apply()
+
     /** Spoken language (null = auto: Japanese or English) and caption language; read when a session starts. */
     override var sourceLang: Lang?
         get() = sp.getString("sourceLang", "ja").let { if (it == "auto") null else Lang.of(it) ?: Lang.JA }

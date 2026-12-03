@@ -95,12 +95,23 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     val hasJudgeKey: Boolean get() = Keychain.get("judgeKey") != null
     fun setJudgeKey(key: String?): Boolean =
         Keychain.set("judgeKey", key?.trim()).also { if (it) put("judgeKey" to null) }
+    /** Hybrid 精修：定稿先显示快速译文，再由精修模型润色替换。下次开始字幕时生效。 */
+    override var hybridOn: Boolean get() = bool("hybridOn", false); set(v) = put("hybridOn" to v)
+    /** 精修模型；空 = 复用翻译模型。运行中改了从下一句开始生效。 */
+    override val refineModel: String get() = str("refineModel") ?: ""
+    var refineModelSetting: String get() = refineModel; set(v) = put("refineModel" to v.trim())
     /** DIY: 识别语种，和手机端共用同一个键（默认日语） */
     val asrSvLang: String get() = str("asrSvLang") ?: "ja"
     var asrSvLangSetting: String get() = asrSvLang; set(v) = put("asrSvLang" to v)
     /** [ASR_SENSEVOICE] (default) or [ASR_QWEN3]; desktop only (see Qwen3Asr). */
     val asrBackend: String get() = str("asrBackend") ?: ASR_SENSEVOICE
     var asrBackendSetting: String get() = asrBackend; set(v) = put("asrBackend" to v)
+    /** Windows audio source: [CAPTURE_DEVICE] (default output) or [CAPTURE_APP] (one process tree). Next session. */
+    val captureMode: String get() = str("captureMode") ?: CAPTURE_DEVICE
+    val capturePid: Int get() = int("capturePid", 0)
+    val captureApp: String get() = str("captureApp") ?: ""
+    fun setCapture(mode: String, pid: Int, app: String) =
+        put("captureMode" to mode, "capturePid" to pid, "captureApp" to app)
     override var finalOnly: Boolean get() = bool("finalOnly", false); set(v) = put("finalOnly" to v)
     /** null: not sure (the recognizer decides) */
     override var sourceLang: Lang?
