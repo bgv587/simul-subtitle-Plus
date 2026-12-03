@@ -283,8 +283,8 @@ class Pipeline(
      */
     fun judged(segmentId: Long): Boolean {
         val j = setupOf(segmentId).endsJudge // setup fixed first, always
-        // limited by the service (429): cut by pauses as without Jev, nothing is asked until the pause ends
-        return j != null && judgeEnds && j.paused() == null
+        // limited by the service (429), or its key refused (401/403): cut by pauses as without Jev
+        return j != null && judgeEnds && !jevDisabled && j.paused() == null
     }
 
     /** Jev answers for endOfSpeech drafts, by (segment, revision); true = unfinished, with the answer's limit generation. */
@@ -315,6 +315,8 @@ class Pipeline(
     /** finals taken off a queue and not yet delivered (guarded by [lock]) */
     private var inFlightFinals = 0
     @Volatile private var running = false
+    /** Jev answered 401/403: its credentials cannot work this session, so it is not asked again. */
+    @Volatile private var jevDisabled = false
     @Volatile private var overloaded = false
     @Volatile private var failed = false
     private var threads: List<Thread> = emptyList()
@@ -543,6 +545,21 @@ class Pipeline(
     private fun hasTranslatableContent(s: String): Boolean = s.any { it.isLetterOrDigit() }
 
     /**
+     * Whether [text] is already written in the caption language, so showing it as it is beats a translation call.
+     * The spoken language is known (the source is locked to the target) -> yes. Otherwise an auto-detected (or
+     * mislocked) source is trusted only when the script is unambiguous: kana means Japanese, hangul Korean, and for
+     * Chinese a sentence-length run of Han with no kana or hangul (a short pure-kanji word like 犬 is still
+     * translated, because 犬 -> 狗 is a real translation).
+     */
+    private fun alreadyInTarget(s: Setup, text: String): Boolean {
+        val t = s.target
+        val lang = t.lang ?: return false
+        if (s.source == lang) return true
+        if (!t.alreadyIn(text)) return false
+        return lang != Lang.ZH || text.count { it in '一'..'鿿' || it in '㐀'..'䯿' } >= 4
+    }
+
+    /**
      * Whether this draft is worth a translation call (see [DRAFT_MIN_NEW_CHARS]). A draft the recognizer rewrote
      * without growing it counts as new all the same: the translator would then have to work with different text.
      * Called on the asr thread.
@@ -566,6 +583,7 @@ class Pipeline(
 
     private fun judgeLoop() {
         while (running && !failed) {
+            if (jevDisabled) { pendingJudge.set(null); Thread.sleep(10); continue }
             val (job, ja, setup) = pendingJudge.getAndSet(null) ?: run { Thread.sleep(10); null } ?: continue
             val judge = setup.endsJudge ?: continue
             val call = judge.unfinished(ja)
@@ -599,6 +617,8 @@ class Pipeline(
     private fun reportJev(c: JevCall, judge: Judge, setup: Setup) {
         // a question skipped while paused asked nothing; the overlay reads the pause from the judge itself
         if (c.error == "cancelled" || c.error == "paused") return
+        // the key was refused: nothing more is asked this session (the overlay says so once and clears the light)
+        if (c.status == 401 || c.status == 403) jevDisabled = true
         val paused = judge.paused()
         // a 429 still being installed has no end yet: kept as "limited", its end read from the judge when shown
         val limit = c.limit ?: paused?.takeIf { it !== JevLimit.INSTALLING }
@@ -662,8 +682,9 @@ class Pipeline(
      * matching note. Returns the text to show (the retry if it produced one, else [zh]).
      */
     private fun checked(j: MtJob, zh: String, previous: List<String>, judgeMs: (Long) -> Unit, retryMs: (Long) -> Unit): String {
-        // the segment's setup: no judge there (key missing for now) = this final is not checked
-        val judge = j.setup.judge?.takeIf { checkTranslations } ?: return zh
+        // the segment's setup: no judge there (key missing for now), or Jev's key was refused = no check.
+        // A check on the user's own LLM is not Jev and keeps working after Jev is disabled.
+        val judge = j.setup.judge?.takeIf { checkTranslations && (it !is Jev || !jevDisabled) } ?: return zh
         if (zh.isEmpty()) return zh
         val job = j.q.job
         val c0 = clock()
@@ -783,10 +804,19 @@ class Pipeline(
             val start = clock()
             val ctx = previousFor(job.segmentId, j.setup.previousSentences)
             val translatable = hasTranslatableContent(j.ja)
-            val r = if (translatable) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
+            // Already in the caption language: show it as it is instead of asking the translator (and paying for a
+            // request the service would refuse). A short pure-kanji Japanese word ("犬") is not treated as Chinese.
+            val direct = translatable && alreadyInTarget(j.setup, j.ja)
+            val r = if (translatable && !direct) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
+            if (direct) log(mapOf("ev" to "mt_skip", "seg" to job.segmentId, "rev" to job.revision,
+                "final" to job.isFinal, "text" to j.ja))
             if (job.isFinal) rememberFinal(job.segmentId, j.ja) // context for the following segments, also when this one fails
             if (!running) return
-            var zh = if (translatable) r?.takeIf { it.usable }?.text else ""
+            var zh: String? = when {
+                direct -> j.ja
+                translatable -> r?.takeIf { it.usable }?.text
+                else -> ""
+            }
             if (zh == null) {
                 if (!job.isFinal) continue
                 // what was heard is already in the caption language (a Chinese stream with Chinese captions): the
@@ -794,7 +824,8 @@ class Pipeline(
                 zh = if (j.setup.target.alreadyIn(j.ja)) j.ja else "[翻译失败] ${j.ja}"
             }
             val end = clock()
-            if (job.isFinal && (checkTranslations || hybrid)) {
+            // no check or polish of a line that was not translated
+            if (job.isFinal && (checkTranslations || hybrid) && !direct) {
                 val real = r?.takeIf { it.usable } != null && zh.isNotEmpty()
                 if (real) {
                     // Hybrid shows the fast translation as this segment's final at once; the final pass replaces it.

@@ -533,6 +533,33 @@ class PipelineTest {
     }
 
     @Test
+    fun aJevAuthFailureDisablesTheRestOfTheSession() {
+        val judge = object : Judge {
+            val calls = AtomicInteger()
+            override fun unfinished(text: String): JevCall {
+                calls.incrementAndGet()
+                return JevCall("{req}", 401, null, 1, "HTTP 401", null)
+            }
+            override fun mistranslation(ja: String, zh: String) = unfinished(ja)
+            override fun cancel() {}
+        }
+        val p = Pipeline(FakeAsr(), FakeMt(1), {}, endsJudge = judge)
+        p.start()
+        try {
+            // a sentence-end candidate asks Jev; its 401 disables Jev for the session
+            p.submit(AsrJob(1, 1, false, FloatArray(10), monoMs(), endOfSpeech = true))
+            val deadline = System.currentTimeMillis() + 3_000
+            while (judge.calls.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            assertEquals(1, judge.calls.get())
+            assertFalse("Jev must not be asked after a 401", p.judged(1))
+            // a later candidate is drained without another request
+            p.submit(AsrJob(2, 1, false, FloatArray(10), monoMs(), endOfSpeech = true))
+            Thread.sleep(300)
+            assertEquals(1, judge.calls.get())
+        } finally { p.stop(); p.awaitStopped() }
+    }
+
+    @Test
     fun reliableErrorClassIsTranslatedOnceMoreWithItsNote() {
         val mt = FakeMt(1)
         val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
@@ -634,7 +661,7 @@ class PipelineTest {
 
     @Test
     fun textAlreadyInTheCaptionLanguageGoesUpWithoutTheFailureLabel() {
-        // a Chinese stream with Chinese captions: the service is asked to translate Chinese into Chinese and refuses
+        // a Chinese stream with Chinese captions: shown as it is, without asking the translator
         val asr = object : Asr {
             override fun recognize(samples: FloatArray) = when (samples.size) {
                 10 -> "今天天气不错"
@@ -657,6 +684,38 @@ class PipelineTest {
         assertEquals("今天天气不错", out.single { it.isFinal && it.segmentId == 1L }.zh)
         // Japanese into Chinese is a translation that really did fail, so that one still says so
         assertTrue(out.single { it.isFinal && it.segmentId == 2L }.zh.startsWith("[翻译失败]"))
+    }
+
+    /** A locked same-language source needs no request at all, not even one the service would refuse. */
+    @Test
+    fun aLockedSameLanguageDoesNotCallTheTranslator() {
+        val mt = FakeMt(1)
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val asr = object : Asr { override fun recognize(samples: FloatArray) = "今天天气不错" }
+        val p = Pipeline(asr, mt, { c -> out.add(c); if (c.isFinal) done.countDown() },
+            source = Lang.ZH, target = Target.ZH)
+        p.start()
+        p.submit(job(1, 1, true, 100))
+        assertTrue(done.await(2, TimeUnit.SECONDS)); p.stop(); p.awaitStopped()
+        assertTrue(mt.calls.isEmpty())
+        assertEquals("今天天气不错", out.single { it.isFinal }.zh)
+    }
+
+    /** 犬 -> 狗 is a real translation: a short pure-kanji Japanese word is not mistaken for Chinese. */
+    @Test
+    fun aShortPureKanjiJapaneseWordIsStillTranslated() {
+        val mt = FakeMt(1)
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val asr = object : Asr { override fun recognize(samples: FloatArray) = "犬" }
+        val p = Pipeline(asr, mt, { c -> out.add(c); if (c.isFinal) done.countDown() },
+            source = Lang.JA, target = Target.ZH)
+        p.start()
+        p.submit(job(1, 1, true, 100))
+        assertTrue(done.await(2, TimeUnit.SECONDS)); p.stop(); p.awaitStopped()
+        assertEquals(1, mt.calls.size)
+        assertEquals("zh(犬)", out.single { it.isFinal }.zh)
     }
 
     @Test

@@ -468,6 +468,18 @@ class CaptionSession(private val host: SessionHost) {
                     main.post {
                         // a slow request to a service replaced since says nothing about the current one
                         if (c.setup < if (jev) jevFrom else mtFrom) return@post
+                        if (jev && (c.http == 401 || c.http == 403)) {
+                            // Jev's credentials were refused: the pipeline stops asking for the rest of the session.
+                            // Say it once (then clear), and hide the red light so translation is not buried under it.
+                            jevEndsOn = false; jevCheckOn = false
+                            activeJudge = null
+                            jevState = null
+                            val m = "Jev key 无效或没有权限，本次已停用（翻译照常）"
+                            notice = m
+                            main.postDelayed({ if (notice == m) { notice = ""; refresh() } }, 10_000)
+                            refresh()
+                            return@post
+                        }
                         if (jev) jevState = c else mtState = c
                         refresh()
                     }
