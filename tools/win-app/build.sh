@@ -32,7 +32,7 @@ if [ -d "$ROOT/models/asr_qwen3" ]; then cp -R "$ROOT/models/asr_qwen3" "$R/mode
 # link.exe of its own that cl would otherwise run; MSYS_NO_PATHCONV keeps /O2 and the like as they are
 CL="$(command -v cl)" || { echo "cl.exe not on PATH: run from a Developer prompt (or msvc-dev-cmd)"; exit 1; }
 (cd "$W" && PATH="$(dirname "$CL"):$PATH" MSYS_NO_PATHCONV=1 cl /nologo /O2 /EHsc /MT /W3 \
-  "$(cygpath -w "$ROOT/tools/win-capture/sysaudio.cpp")" ole32.lib mmdevapi.lib /Fe:"$(cygpath -w "$R/sysaudio.exe")")
+  "$(cygpath -w "$ROOT/tools/win-capture/sysaudio.cpp")" ole32.lib mmdevapi.lib runtimeobject.lib /Fe:"$(cygpath -w "$R/sysaudio.exe")")
 
 # 4. the app folder, zipped under the name the user sees
 cd "$ROOT"
