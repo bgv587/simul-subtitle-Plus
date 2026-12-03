@@ -31,6 +31,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <wrl/client.h>
+#include <wrl/implements.h>
 
 #ifndef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
 #define VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK L"VAD\\Process_Loopback"
@@ -203,45 +205,29 @@ static bool captureDevice(double seconds, ULONGLONG started) {
     return ok;
 }
 
-/** COM handler for ActivateAudioInterfaceAsync; waits on [done] until Windows has the client (or an error). */
-class ActivationHandler : public IActivateAudioInterfaceCompletionHandler {
+/**
+ * COM handler for ActivateAudioInterfaceAsync; waits on [done] until Windows has the client (or an error).
+ * FtmBase makes it agile (free-threaded): without it Windows returns E_ILLEGAL_METHOD_CALL for process loopback.
+ */
+class ActivationHandler
+    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                                          IActivateAudioInterfaceCompletionHandler, Microsoft::WRL::FtmBase> {
 public:
     explicit ActivationHandler(HANDLE done) : done_(done) {}
     HRESULT resultHr = E_FAIL;
-    IUnknown* result = nullptr;
+    Microsoft::WRL::ComPtr<IUnknown> result;
 
     HRESULT STDMETHODCALLTYPE ActivateCompleted(IActivateAudioInterfaceAsyncOperation* op) override {
-        IUnknown* unk = nullptr;
-        HRESULT hr = op->GetActivateResult(&resultHr, &unk);
+        Microsoft::WRL::ComPtr<IUnknown> unk;
+        HRESULT hr = op->GetActivateResult(&resultHr, unk.GetAddressOf());
         if (SUCCEEDED(hr) && SUCCEEDED(resultHr)) result = unk;
-        else {
-            if (FAILED(hr)) resultHr = hr; // GetActivateResult itself failed
-            if (unk) unk->Release();
-        }
+        else if (FAILED(hr)) resultHr = hr; // GetActivateResult itself failed
         SetEvent(done_);
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
-        if (!ppv) return E_POINTER;
-        if (riid == __uuidof(IUnknown) || riid == __uuidof(IActivateAudioInterfaceCompletionHandler)) {
-            *ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *ppv = nullptr;
-        return E_NOINTERFACE;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG left = InterlockedDecrement(&refs_);
-        if (left == 0) delete this;
-        return (ULONG)left;
-    }
 
 private:
-    LONG refs_ = 1;
     HANDLE done_;
-    ~ActivationHandler() = default;
 };
 
 /** A loopback client for [pid] and its child processes (Windows 11 process loopback). */
@@ -263,13 +249,13 @@ static IAudioClient* activateProcess(DWORD pid) {
 
     HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!done) fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
-    ActivationHandler* handler = new ActivationHandler(done);
-    IActivateAudioInterfaceAsyncOperation* op = nullptr;
+    Microsoft::WRL::ComPtr<ActivationHandler> handler = Microsoft::WRL::Make<ActivationHandler>(done);
+    if (!handler) fail("Make<ActivationHandler>", E_OUTOFMEMORY);
+    Microsoft::WRL::ComPtr<IActivateAudioInterfaceAsyncOperation> op;
     HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv,
-                                             handler, &op);
+                                             handler.Get(), op.GetAddressOf());
     // no PropVariantClear: VT_BLOB would CoTaskMemFree the stack struct it points at
     if (FAILED(hr)) {
-        handler->Release();
         CloseHandle(done);
         fail("ActivateAudioInterfaceAsync (process loopback needs Windows 11)", hr);
     }
@@ -283,9 +269,8 @@ static IAudioClient* activateProcess(DWORD pid) {
     if (SUCCEEDED(handler->resultHr) && handler->result)
         handler->result->QueryInterface(__uuidof(IAudioClient), (void**)&client);
     HRESULT resultHr = handler->resultHr;
-    if (handler->result) handler->result->Release();
-    handler->Release();
-    op->Release();
+    handler.Reset();
+    op.Reset();
     CloseHandle(done);
     if (FAILED(resultHr) || !client) fail("process loopback activation", resultHr);
     return client;
