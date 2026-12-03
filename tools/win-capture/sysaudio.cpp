@@ -21,7 +21,6 @@
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <functiondiscoverykeys_devpkey.h>
-#include <roapi.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -416,12 +415,12 @@ static void listAudioApps() {
 
 int main(int argc, char** argv) {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
-    HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) fail("RoInitialize", hr);
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) fail("CoInitializeEx", hr);
 
     if (argc > 1 && (strcmp(argv[1], "--list") == 0 || strcmp(argv[1], "-l") == 0)) {
         listAudioApps();
-        RoUninitialize();
+        CoUninitialize();
         return 0;
     }
 
@@ -438,6 +437,6 @@ int main(int argc, char** argv) {
     } else {
         while (!captureDevice(seconds, started)) Sleep(200);
     }
-    RoUninitialize();
+    CoUninitialize();
     return 0;
 }
