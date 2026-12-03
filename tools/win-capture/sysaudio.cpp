@@ -276,12 +276,30 @@ static IAudioClient* activateProcess(DWORD pid) {
     return client;
 }
 
+/** The default render device's mix format. A process-loopback client has no GetMixFormat (E_NOTIMPL); this is the
+ *  format its Initialize takes, as in the Windows application-loopback sample. */
+static WAVEFORMATEX* deviceMixFormat() {
+    IMMDeviceEnumerator* devices = nullptr;
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                  (void**)&devices);
+    if (FAILED(hr)) fail("MMDeviceEnumerator", hr);
+    IMMDevice* device = nullptr;
+    hr = devices->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    if (FAILED(hr)) fail("GetDefaultAudioEndpoint (no output device?)", hr);
+    IAudioClient* client = nullptr;
+    hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client);
+    if (FAILED(hr)) fail("IAudioClient (mix format)", hr);
+    WAVEFORMATEX* format = nullptr;
+    hr = client->GetMixFormat(&format);
+    client->Release(); device->Release(); devices->Release();
+    if (FAILED(hr)) fail("GetMixFormat", hr);
+    return format;
+}
+
 /** Captures one process tree; a process that ended (stream invalidated) simply ends the capture. */
 static void captureProcess(DWORD pid, double seconds, ULONGLONG started) {
+    WAVEFORMATEX* format = deviceMixFormat();
     IAudioClient* client = activateProcess(pid);
-    WAVEFORMATEX* format = nullptr;
-    HRESULT hr = client->GetMixFormat(&format);
-    if (FAILED(hr)) fail("GetMixFormat (process loopback)", hr);
     fprintf(stderr, "sysaudio: capturing process tree of pid %lu, %d Hz x %d -> 16 kHz mono\n", (unsigned long)pid,
             (int)format->nSamplesPerSec, format->nChannels);
     fflush(stderr);
