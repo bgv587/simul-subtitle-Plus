@@ -13,17 +13,6 @@
 // Build (MSVC, static runtime): cl /nologo /O2 /EHsc /MT sysaudio.cpp ole32.lib mmdevapi.lib
 #define WIN32_LEAN_AND_MEAN
 #define _USE_MATH_DEFINES
-#include <sdkddkver.h>
-// Process loopback (Win11) is declared only for this target version; the runtime check is the activation's HRESULT.
-#if !defined(NTDDI_WIN10_FE)
-#error "sysaudio needs the Windows SDK 10.0.20348 or newer (process loopback)"
-#endif
-#ifndef NTDDI_VERSION
-#define NTDDI_VERSION NTDDI_WIN10_FE
-#elif NTDDI_VERSION < NTDDI_WIN10_FE
-#undef NTDDI_VERSION
-#define NTDDI_VERSION NTDDI_WIN10_FE
-#endif
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
@@ -257,10 +246,14 @@ private:
 
 /** A loopback client for [pid] and its child processes (Windows 11 process loopback). */
 static IAudioClient* activateProcess(DWORD pid) {
-    AUDIOCLIENT_ACTIVATION_PARAMS params = {};
-    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-    params.ProcessLoopbackParams.TargetProcessId = pid;
-    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    // The activation params are an opaque VT_BLOB for ActivateAudioInterfaceAsync; its layout is the one of
+    // AUDIOCLIENT_ACTIVATION_PARAMS (ActivationType, TargetProcessId, ProcessLoopbackMode). Spell it out here because
+    // some Windows SDKs do not declare that struct, and the API only reads these bytes.
+    struct ProcessLoopbackBlob {
+        DWORD activationType;      // AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK
+        DWORD targetProcessId;
+        DWORD processLoopbackMode; // PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+    } params = { 1, pid, 0 };
 
     PROPVARIANT pv;
     PropVariantInit(&pv);

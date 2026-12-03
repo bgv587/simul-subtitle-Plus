@@ -73,7 +73,7 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 
 - 集成 `sherpa-onnx` 1.13.8 的 JVM JAR 与 `win-x64` 原生库（`sherpa-onnx-jni.dll`、`onnxruntime.dll`）。
 - 使用 `sha256sum` 校验并复制 `models/asr` 与 `models/vad`。
-- 编译 `tools/win-capture/sysaudio.cpp`：通过 WASAPI Loopback 录制默认播放设备，重采样为 16 kHz 单声道 `float32` 写入标准输出；静音期间持续输出零采样以保持实时时钟，默认播放设备切换时自动跟随，每 5 秒向 `stderr` 输出一行设备名与音量统计（写入会话日志的 `sysaudio` 事件）。`--pid` 用 Windows 11 的进程回环抓一个应用树，`--list` 输出音频会话 JSON（构建需 Windows SDK 10.0.20348 以上，链接 `mmdevapi.lib`）。采用静态 C 运行库（`/MT`）编译，用户无需额外安装 VC++ Redistributable。
+- 编译 `tools/win-capture/sysaudio.cpp`：通过 WASAPI Loopback 录制默认播放设备，重采样为 16 kHz 单声道 `float32` 写入标准输出；静音期间持续输出零采样以保持实时时钟，默认播放设备切换时自动跟随，每 5 秒向 `stderr` 输出一行设备名与音量统计（写入会话日志的 `sysaudio` 事件）。`--pid` 用 Windows 11 的进程回环抓一个应用树，`--list` 输出音频会话 JSON（构建链接 `mmdevapi.lib`；进程回环在 Windows 11 上运行，旧系统上激活会失败并报错）。采用静态 C 运行库（`/MT`）编译，用户无需额外安装 VC++ Redistributable。
 - 执行 `:desktop:createDistributable` 生成 `SimulSub/SimulSub.exe` 及裁剪版 JRE（额外包含 `jdk.crypto.mscapi`），再用系统自带 `tar.exe` 打包为 `.zip`（统一使用 `/` 路径分隔符；因 `jpackage` 在 Windows 下按系统代码页解析参数，包描述使用英文）。
 
 #### Windows 的平台行为
