@@ -298,6 +298,8 @@ static WAVEFORMATEX* deviceMixFormat() {
 }
 
 /** Captures one process tree; a process that ended (stream invalidated) simply ends the capture. */
+static DWORD rootProcess(DWORD pid); // defined with the session listing below
+
 static void captureProcess(DWORD pid, double seconds, ULONGLONG started) {
     DWORD target = rootProcess(pid);
     if (target != pid)
