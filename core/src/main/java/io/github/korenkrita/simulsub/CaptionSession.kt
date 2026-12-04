@@ -35,6 +35,10 @@ interface SessionPrefs {
     val hybridOn: Boolean
     /** 精修模型 ID；空 = 复用翻译模型。 */
     val refineModel: String
+    /** 本地标点断句：停顿处用识别文本判断半句，不需要 key。 */
+    val localEnds: Boolean
+    /** 识别结果没有标点时，用内置中英标点模型补一遍。 */
+    val punctuate: Boolean
     /** DIY: 断句参数（毫秒）——停顿多久算一句、一句话最多多久。 */
     val endSilenceMs: Int
     val maxUtteranceMs: Int
@@ -219,6 +223,8 @@ class CaptionSession(private val host: SessionHost) {
             val wantJev = jevEnds || checkJev
             // Hybrid's final-pass thread is fixed for the session, like the Jev switches
             val hybrid = prefs.hybridOn
+            // local punctuation sentence ends: free, no key; Jev answers first when it is usable
+            val localEnds = prefs.localEnds
             // a change from here on is seen by the snapshot below or rebuilt after the start
             val order = SetupOrder<ByokService, ByokTranslator.ThinkingOff?>(cancelLock).also { this.order = it }
             val v0 = order.version()
@@ -246,6 +252,7 @@ class CaptionSession(private val host: SessionHost) {
                 "jev_requested" to wantJev, "jev_ends" to jevEnds, "jev_check" to jevCheck,
                 "jev_check_jev" to checkJev, "final_only" to prefs.finalOnly,
                 "hybrid" to hybrid, "refine_model" to s0.refineModel,
+                "local_ends" to localEnds, "punctuate" to prefs.punctuate,
                 "mt_engine" to "byok",
                 "load_ms" to (t2 - t0)) + host.deviceInfo(s0.byok?.url) + s0.log())
 
@@ -458,6 +465,7 @@ class CaptionSession(private val host: SessionHost) {
                 judgeEnds = jevEnds,
                 checkTranslations = jevCheck,
                 hybrid = hybrid,
+                localEnds = localEnds,
                 refiner = first.refiner,
                 dedupeJoin = first.dedupeJoin,
                 previousSentences = first.previousSentences,
@@ -601,10 +609,11 @@ class CaptionSession(private val host: SessionHost) {
             // cuts at the default. The live log showed long waits were utterances that reached the forced cut.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
             // DIY: 两个上限现在来自设置（停顿切段 / 单句最长），默认值仍是原来的 400 / 7000。
+            val judgedMode = jevActive || prefs.localEnds
             val seg = Segmenter({ pl.submit(it) }, minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 endSilenceMs = prefs.endSilenceMs,
-                maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else prefs.maxUtteranceMs,
-                hintWaitMs = if (jevActive) JEV_WAIT_MS else 0, holdHint = pl::holdHint,
+                maxUtteranceMs = if (judgedMode) JEV_MAX_UTTERANCE_MS else prefs.maxUtteranceMs,
+                hintWaitMs = if (judgedMode) (if (jevActive) JEV_WAIT_MS else LOCAL_WAIT_MS) else 0, holdHint = pl::holdHint,
                 judged = pl::judged, plainMaxUtteranceMs = prefs.maxUtteranceMs,
                 askSilenceMs = JEV_ASK_SILENCE_MS,
                 earlyCutAfterMs = EARLY_CUT_AFTER_MS, earlyCutSilenceMs = EARLY_CUT_SILENCE_MS)
@@ -813,6 +822,8 @@ class CaptionSession(private val host: SessionHost) {
         private const val DRAIN_TIMEOUT_MS = 60_000L
         /** How long after a sentence-end candidate to wait for Jev before finalizing (ASR ~0.1 s + Jev p90 ~0.7 s). */
         private const val JEV_WAIT_MS = 1_000
+        /** Local punctuation mode: the same ASR, a shorter wait (the answer is computed from its text, no network). */
+        private const val LOCAL_WAIT_MS = 600
         /** Jev on: a pause is recognized and asked about after this much silence, cut at 400 ms as before. Replayed
          *  15 min clip: final wait p50 673 -> 544 ms, Jev calls 240 -> 307 (pauses the speaker talked through). */
         private const val JEV_ASK_SILENCE_MS = 224

@@ -88,9 +88,10 @@ class CaptionService : Service(), SessionHost {
 
     override fun loadModels(asrThreads: Int): SpeechModels {
         val vad = SileroProb(assets)
+        val punct = if (prefs.punctuate) punctuationModel(assets) else null
         // ReazonSpeech 已移除，识别一律用 SenseVoice（语种由设置决定）
-        val asr = runCatching { SenseVoiceAsr(assets, asrThreads, prefs.asrSvLang) }
-            .getOrElse { vad.release(); throw it }
+        val asr = runCatching { SenseVoiceAsr(assets, asrThreads, prefs.asrSvLang, punct) }
+            .getOrElse { punct?.release(); vad.release(); throw it }
         return object : SpeechModels {
             override val asr: Asr = asr
             override fun vadProb(frame: FloatArray) = vad.prob(frame)
@@ -178,6 +179,7 @@ class CaptionService : Service(), SessionHost {
         val v = CaptionOverlayView(this, interactive = true)
         v.setColors(prefs.paletteOf())
         v.applyStyle(prefs.textSp.coerceIn(CaptionOverlayView.MIN_SP, CaptionOverlayView.MAX_SP), prefs.bgAlpha)
+        v.applyLook(prefs.outline, prefs.bgMode, prefs.translationScale, prefs.captionAlign)
         // usable area: current window bounds (follows rotation) minus status / navigation bars. Only its size is
         // used: the overlay's x/y are already relative to that area (its parent frame excludes the bars).
         fun area(): android.graphics.Rect {
@@ -315,6 +317,8 @@ class CaptionService : Service(), SessionHost {
                 "heightFrac" -> if (captionH == 0) { applyHeight(); layout(); anchor(); savePlace() }
                 "showJa", "showStats" -> { v.setShown(prefs.showJa, prefs.showStats); session.prefChanged(key) }
                 "palette", "colorZh", "colorJa", "colorBg" -> v.setColors(prefs.paletteOf())
+                "outline", "bgMode", "translationScale", "captionAlign" ->
+                    v.applyLook(prefs.outline, prefs.bgMode, prefs.translationScale, prefs.captionAlign)
                 "finalOnly" -> { v.setFinalOnly(prefs.finalOnly); session.prefChanged(key) }
                 // the captions and the translation settings are the session's
                 else -> key?.let { session.prefChanged(it) }

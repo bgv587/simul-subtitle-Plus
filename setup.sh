@@ -12,6 +12,7 @@ GH=https://github.com/k2-fsa/sherpa-onnx/releases/download
 # DIY: 只保留 SenseVoice（中/英/日/韩/粤）。ReazonSpeech 已移除：它只认日英，
 # 且两个模型一起打进包会让 APK 涨到 325 MB，实际只用得上一个。
 SV=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main
+PUNCT=https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8.tar.bz2
 
 fetch() { [ -s "$2" ] || { echo "↓ $2"; curl -fL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 
@@ -42,9 +43,24 @@ done
 # the model's licence travels with it (Silero VAD: MIT)
 fetch https://raw.githubusercontent.com/snakers4/silero-vad/1e261b036686cd0017d500ee96acd1c4ba572a9d/LICENSE models/vad/LICENSE
 
+# Chinese+English punctuation model (CT-Transformer INT8, 75,519,198 bytes). The release is a .tar.bz2 and only
+# model.int8.onnx is used; the APK carries it so the phone can punctuate without a download.
+PUNCT_SIZE=75519198
+PUNCT_SHA=65a3fb9f5ad7bfb96bf69e0dc4481df97f6ee60513c1d94ce981ba6effd524b1
+mkdir -p models/punct
+if [ ! -s models/punct/model.int8.onnx ] || ! ok models/punct/model.int8.onnx "$PUNCT_SIZE" "$PUNCT_SHA"; then
+  TMP="$(mktemp -d)"
+  echo "↓ models/punct/model.int8.onnx"
+  curl -fL --retry 3 -o "$TMP/punct.tar.bz2" "$PUNCT"
+  tar -xjf "$TMP/punct.tar.bz2" -C "$TMP"
+  cp "$TMP"/*/model.int8.onnx models/punct/model.int8.onnx
+  rm -rf "$TMP"
+  ok models/punct/model.int8.onnx "$PUNCT_SIZE" "$PUNCT_SHA" || { echo "✗ punct model: wrong size or checksum" >&2; exit 1; }
+fi
+
 A=app/src/main/assets/models
-mkdir -p "$A/asr_sv" "$A/vad"
-for path in $(for m in "${MODELS[@]}"; do echo "${m%% *}"; done) vad/LICENSE; do
+mkdir -p "$A/asr_sv" "$A/vad" "$A/punct"
+for path in $(for m in "${MODELS[@]}"; do echo "${m%% *}"; done) vad/LICENSE punct/model.int8.onnx; do
   cmp -s "models/$path" "$A/$path" || cp "models/$path" "$A/$path"
 done
 echo "models ready: models/ and $A"

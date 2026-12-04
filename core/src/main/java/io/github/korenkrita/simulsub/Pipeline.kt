@@ -55,6 +55,8 @@ interface Asr {
     fun recognize(samples: FloatArray): String
     /** The text with when each piece of it was said; an engine that cannot tell gives no pieces. */
     fun recognizeTimed(samples: FloatArray): Recognition = Recognition(recognize(samples), null)
+    /** Add punctuation to recognized text when the engine has a punctuation model; default: leave it alone. */
+    fun punctuate(text: String): String = text
 }
 
 /** A piece of recognized text and when it starts, in seconds from the start of the recognized audio. */
@@ -213,6 +215,8 @@ class Pipeline(
     private val checkTranslations: Boolean = false,
     /** Hybrid 精修: the final-pass thread runs, and a final's fast line is shown before its polish. Fixed per session. */
     private val hybrid: Boolean = false,
+    /** Local punctuation sentence-end check (no key): hold a pause when the recognized text looks unfinished. */
+    private val localEnds: Boolean = false,
     /** The first setup's Hybrid translator (see [Setup.refiner]). */
     refiner: Mt? = null,
     /** [Setup.version] of the constructor's settings (the first setup) */
@@ -283,6 +287,8 @@ class Pipeline(
      */
     fun judged(segmentId: Long): Boolean {
         val j = setupOf(segmentId).endsJudge // setup fixed first, always
+        // Local punctuation mode asks at pauses too; Jev, when available, answers first (see asrLoop)
+        if (localEnds) return true
         // limited by the service (429), or its key refused (401/403): cut by pauses as without Jev
         return j != null && judgeEnds && !jevDisabled && j.paused() == null
     }
@@ -298,7 +304,7 @@ class Pipeline(
         // finished, over an earlier "hold"
         val (hold, gen) = hints[segmentId to revision] ?: (null to -1)
         val j = segSetup[segmentId]?.endsJudge
-        val h = if (j != null && (j.paused() != null || j.limitedAfter(gen))) false else hold ?: return null
+        val h = if (!localEnds && j != null && (j.paused() != null || j.limitedAfter(gen))) false else hold ?: return null
         // the segmenter asks on every frame: log only the first read, which is when the answer took effect
         if (hintsUsed.add(segmentId to revision)) log(mapOf("ev" to "hint_used", "seg" to segmentId, "rev" to revision, "hold" to h))
         return h
@@ -440,9 +446,13 @@ class Pipeline(
      * differ in spelling; 21 of 199 finals changed, about 17 of them by words brought back.
      */
     private fun recognizeKeepingLostDraft(job: AsrJob, setup: Setup): String {
-        val r = asr.recognizeTimed(job.samples)
+        // Clean the text before the repair and the translation see it: CJK word spaces, half-width punctuation after
+        // CJK, spaces around East Asian punctuation. Pieces are cleaned too, so the timings stay aligned.
+        val raw = asr.recognizeTimed(job.samples)
+        val pieces = raw.pieces?.map { Piece(normalizeText(it.text, setup.source), it.t) }
+        val r = Recognition(normalizeText(pieces?.let { textOf(it) } ?: raw.text, setup.source), pieces)
         val whole = r.text.trim()
-        val hist = segDrafts.getOrPut(job.segmentId) { carried(job) }
+        val hist = segDrafts.getOrPut(job.segmentId) { carried(job, setup) }
         segDrafts.keys.removeIf { it < job.segmentId - 4 }
         segAudio.keys.removeIf { it < job.segmentId - 4 }
         finalSamples.keys.removeIf { it < job.segmentId - 4 }
@@ -453,7 +463,7 @@ class Pipeline(
         val kept = last?.pieces?.filter { it.t < audioSec }
         val fixed = if (r.pieces == null || kept == null) null
             else repairLoss(r.pieces, kept, audioSec, setup.dedupeJoin)
-        val text = fixed?.let { textOf(it) } ?: whole
+        val text = normalizeText(asr.punctuate(fixed?.let { textOf(it) } ?: whole), setup.source)
         if (fixed != null) log(mapOf("ev" to "asr_keep", "seg" to job.segmentId, "rev" to job.revision, "whole" to whole,
             "kept" to textOf(kept!!), "carried" to (last!!.size == 0), "text" to text))
         // the history holds what was shown, so a second loss keeps the words an earlier repair brought back
@@ -471,7 +481,7 @@ class Pipeline(
      * previous segment's last draft, from that pause on and shifted to the new start, is the new segment's first
      * (only when the new audio really starts with the previous draft's rest). Replayed: brought back 2 sentences.
      */
-    private fun carried(job: AsrJob): MutableList<Shown> {
+    private fun carried(job: AsrJob, setup: Setup): MutableList<Shown> {
         val list = ArrayList<Shown>()
         val cut = finalSamples[job.segmentId - 1] ?: return list
         // the last draft with audio past the cut (a later, shorter one may follow a forced cut)
@@ -484,7 +494,7 @@ class Pipeline(
         val off = cut.toFloat() / sampleRate
         // size 0: never the previous draft of a following segment
         val rest = pieces.filter { it.t >= off + 0.05f }.map { Piece(it.text, it.t - off) }
-        list += Shown(0, textOf(rest), rest)
+        list += Shown(0, normalizeText(textOf(rest), setup.source), rest)
         return list
     }
 
@@ -502,13 +512,24 @@ class Pipeline(
             val job = q.job
             log(mapOf("ev" to "asr", "seg" to job.segmentId, "rev" to job.revision, "final" to job.isFinal,
                 "eos" to job.endOfSpeech, "audio_ms" to audioMs(job), "ms" to end - start, "text" to ja))
-            // judgeEnds alone: a session may start without a key and get one later (the setup then has a judge)
-            if (judgeEnds && job.endOfSpeech) {
-                // nothing recognised = nothing to wait for; otherwise ask, replacing an older question not yet sent.
-                // No judge in this segment's setup (key missing for now) or one the service limited: no question,
-                // the segmenter cuts at once as without Jev instead of waiting for an answer that never comes
-                if (ja.isEmpty() || setup.endsJudge == null || setup.endsJudge.paused() != null) hints[job.segmentId to job.revision] = false to -1
-                else pendingJudge.set(Triple(job, ja, setup))
+            // A sentence-end candidate: Jev asks when it can; otherwise the local punctuation rule answers,
+            // so a pause in the middle of a clause is held without any cloud key.
+            if (job.endOfSpeech) {
+                val j = setup.endsJudge
+                when {
+                    j != null && judgeEnds && !jevDisabled && j.paused() == null -> {
+                        // nothing recognised = nothing to wait for; otherwise ask, replacing an older question not yet sent
+                        if (ja.isEmpty()) hints[job.segmentId to job.revision] = false to -1
+                        else pendingJudge.set(Triple(job, ja, setup))
+                    }
+                    localEnds -> {
+                        hints[job.segmentId to job.revision] =
+                            (ja.isNotEmpty() && looksUnfinished(ja)) to -1
+                        // the local answer is all this candidate was for: do not translate it as a draft
+                        continue
+                    }
+                    else -> hints[job.segmentId to job.revision] = false to -1
+                }
             }
             synchronized(lock) {
                 // A draft that already ran is kept even if a newer draft is queued: on a slow phone every
@@ -814,7 +835,7 @@ class Pipeline(
             if (!running) return
             var zh: String? = when {
                 direct -> j.ja
-                translatable -> r?.takeIf { it.usable }?.text
+                translatable -> r?.takeIf { it.usable }?.text?.let { normalizeText(it, j.setup.target.lang) }
                 else -> ""
             }
             if (zh == null) {

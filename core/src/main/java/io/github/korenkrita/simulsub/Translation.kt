@@ -404,6 +404,13 @@ fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildStrin
     append("保留人名，不凭空补充内容。字幕要简短，可以省略无意义的口头重复。")
     append("【前文】只用于理解当前句的指代和省略，不要翻译、不要输出。【注意】是这一句的额外要求。")
     append("只输出当前句的译文，不要解释、注释或其他文字。")
+    // Chinese/Japanese speech often carries English words, product names and abbreviations. Translating them is a
+    // common failure ("Steam" -> "蒸汽"); keep them, and let the target language's spacing rule place them.
+    append("原文中夹带的英文单词、缩写、品牌名和专有名词按原样保留，不要为了通顺把它们翻译掉；")
+    append("译文里这些英文词与前后文字按目标语言的习惯分隔（中文译文保留英文词两侧的空格）。")
+    // A VAD cut can hand over half a clause; the model must translate what is there, not invent the rest.
+    if (!(source == Lang.JA && target.lang == Lang.ZH))
+        append("【当前句】可能是被切开的半句：按现有内容翻译，不要补全、不要续写下一句。")
     // the shipped background names a Japanese streamer; for another spoken language the nationality goes
     scene.background?.let { append("\n\n背景：" + if (source == Lang.JA || it != Scene.VTUBER.background) it else it.replace("日本虚拟主播", "虚拟主播")) }
     // the terms are in one language: given only when the captions are in it
@@ -514,6 +521,7 @@ fun refineSystem(scene: Scene, source: Lang?, target: Target): String = buildStr
     append("你在润色实时字幕的译文。用户已经看到一版初译，现在请根据${src}原文把它改得更好：")
     append("修正误译、漏译、否定和语气，让${target.zh}自然口语化；保留人名和专有名词，不补充原文没有的内容。")
     append("初译已经正确自然时原样输出。只输出润色后的译文，不要解释、不要输出原文、不要加引号或标记。")
+    append("原文中夹带的英文词、缩写、品牌名保持原样，不要改成中文或别的语言。")
     scene.background?.let { append("\n\n背景：" + if (source == Lang.JA || it != Scene.VTUBER.background) it else it.replace("日本虚拟主播", "虚拟主播")) }
     val terms = scene.termsFor(target)
     if (terms.isNotEmpty()) append("\n\n术语（原文出现时必须这样译）：" + terms.joinToString("、") { "${it.first}→${it.second}" })

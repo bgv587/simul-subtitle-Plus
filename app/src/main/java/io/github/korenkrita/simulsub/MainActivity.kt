@@ -839,6 +839,10 @@ class MainActivity : Activity() {
         box.addView(hint("停顿多久算一句话说完了、一句话最长多长。调小出字更快但句子更碎（太碎识别会变差）；调大句子更完整但更晚出现。下次开始字幕时生效。"))
         switchRow(box, "智能断句（Jev）", "在停顿处把刚识别的话发给 Jev 免费云端模型，问「这句说完了吗」：没说完就等下一段接上，少把一句话切成两半。关掉只按停顿切。需要联网；被限流时自动改按停顿切。下次开始字幕时生效。",
             prefs.jevOn) { prefs.jevOn = it }
+        switchRow(box, "本地标点断句（免 key）", "停顿处用刚识别出的文字判断这句说完没有：以逗号、顿号或「けど／から／因为／但是」这类词结尾就再等一段，不联网。Jev 可用时优先问 Jev。下次开始字幕时生效。",
+            prefs.localEnds) { prefs.localEnds = it }
+        switchRow(box, "自动补标点（中英）", "识别结果没有中文标点时，用内置的中英标点模型补一遍，断句和翻译都会更准。模型约 72 MB，只在本机运行。下次开始字幕时生效。",
+            prefs.punctuate) { prefs.punctuate = it }
 
         // -- how captions appear
         box = group(root, "字幕怎么出现")
@@ -1474,6 +1478,7 @@ class MainActivity : Activity() {
                 " · 至少留 ${keepS.value.toInt()} 句 · ${keepC.value.toInt()} 字"
             preview.setColors(prefs.paletteOf())
             preview.applyStyle(size.value, shownAlpha)
+            preview.applyLook(prefs.outline, prefs.bgMode, prefs.translationScale, prefs.captionAlign)
             // same caption height as the overlay will get (the stage grows with it)
             preview.setMaxContentHeight((resources.displayMetrics.heightPixels * CaptionService.MAX_CAPTION_FRAC).toInt(), Int.MAX_VALUE)
             preview.setCaptionHeight((resources.displayMetrics.heightPixels * prefs.heightFrac).toInt())
@@ -1484,6 +1489,32 @@ class MainActivity : Activity() {
                 if (stats.isChecked) "这里显示识别和翻译用了多久" else null,
             )
         }
+        // 字幕背景 / 描边 / 译文大小 / 对齐：加在「自定义配色」下面
+        val styleParent = colorBox.parent as LinearLayout
+        val look = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        styleParent.addView(look, styleParent.indexOfChild(colorBox) + 1)
+        look.addView(label("字幕背景"))
+        look.addView(choice(listOf("block" to "整块", "strip" to "每行", "none" to "无"), prefs.bgMode) {
+            prefs.bgMode = it; apply()
+        })
+        switchRow(look, "文字描边", "在文字外加一圈深色边，亮画面或没有背景时更容易看清。", prefs.outline) {
+            prefs.outline = it; apply()
+        }
+        val scaleLabel = label("译文大小 ${Math.round(prefs.translationScale * 100)}%")
+        look.addView(scaleLabel)
+        val scaleSlider = com.google.android.material.slider.Slider(this).apply {
+            valueFrom = 80f; valueTo = 120f; stepSize = 5f; isTickVisible = false
+            value = (prefs.translationScale * 100).coerceIn(80f, 120f)
+        }
+        scaleSlider.addOnChangeListener { _, v, user ->
+            if (user) { prefs.translationScale = v / 100f; scaleLabel.text = "译文大小 ${v.toInt()}%"; apply() }
+        }
+        look.addView(scaleSlider)
+        look.addView(label("对齐"))
+        look.addView(choice(listOf("center" to "居中", "start" to "靠左"), prefs.captionAlign) {
+            prefs.captionAlign = it; apply()
+        })
+
         loadStyle = { load(); renderPalettes(); apply() }
         load(); renderPalettes(); apply()
         findViewById<View>(R.id.previewStage).post { apply() } // the stage's real width is known after layout

@@ -75,6 +75,7 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
     // the models ship inside the app (or come from ./models when run from the repo)
     override fun loadModels(asrThreads: Int): SpeechModels {
         val vad = SileroProb(modelsDir)
+        val punct = if (prefs.punctuate) punctuationModel(modelsDir) else null
         val asr: Asr
         val releaseAsr: () -> Unit
         try {
@@ -82,14 +83,14 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
                 check(Qwen3Asr.available(modelsDir)) {
                     "Qwen3-ASR 模型未安装：${File(modelsDir, "asr_qwen3")}（在仓库目录运行 tools/fetch-qwen3.sh）"
                 }
-                val a = Qwen3Asr(modelsDir, asrThreads, prefs.asrSvLang)
+                val a = Qwen3Asr(modelsDir, asrThreads, prefs.asrSvLang, punct)
                 asr = a; releaseAsr = a::release
             } else {
-                val a = SenseVoiceAsr(modelsDir, asrThreads, prefs.asrSvLang)
+                val a = SenseVoiceAsr(modelsDir, asrThreads, prefs.asrSvLang, punct)
                 asr = a; releaseAsr = a::release
             }
         } catch (e: Throwable) {
-            vad.release(); throw e
+            punct?.release(); vad.release(); throw e
         }
         return object : SpeechModels {
             override val asr: Asr = asr

@@ -44,8 +44,10 @@
 
 | 文件 | 职责 |
 |---|---|
-| `Segmenter.kt` | 语音分句状态机：周期草稿、停顿定稿、超长切分、短句合并等待、Jev 断句协同 |
+| `Segmenter.kt` | 语音分句状态机：周期草稿、停顿定稿、超长切分、短句合并等待、Jev / 本地标点断句协同 |
 | `Pipeline.kt` | ASR 与 MT 双工作线程调度、过时草稿折叠、长句开头吞字补齐、滑动上文窗口、相同文本译文复用、过载保护；可选 final-pass 线程完成译文检查与 Hybrid 精修 |
+| `TextNormalize.kt` | 识别与译文共用的文本归一化：汉字间空格、英文词两侧空格（中文保留/日语去掉）、汉字后半角标点转全角、东亚标点前后空格清理；缩写、小数和纯英文不动 |
+| `SentenceEnds.kt` | 本地标点断句的句尾规则：句末标点算说完，逗号/顿号/省略号或日语句尾助词、中文连接词算没说完；免 key |
 | `Translation.kt` | 翻译提示词构建（面向前缀缓存排布）、场景与术语表管理、支持语言列表、BYOK 流式客户端与关闭思考参数自动探测 |
 | `Jev.kt` | TypeSafe Jev 客户端及「句尾是否说完」「译文是否译错」两个结构化判断定义，含按服务共享的 429 暂停状态 |
 | `JudgeByok.kt` | 用用户自己的 OpenAI 兼容接口实现「译文是否译错」判断（断句仍只有 Jev 一条路） |
@@ -60,7 +62,7 @@
 |---|---|
 | `CaptionService.kt` | 前台服务：采集 `AudioPlaybackCapture` 音频、从 APK `assets` 加载模型、驱动 `Pipeline`、管理悬浮窗生命周期 |
 | `Engines.kt` | `sherpa-onnx` 离线识别与 Silero VAD 的 Android 封装（模型在 APK 内不压缩存放，直接读取） |
-| `CaptionOverlayView.kt` | 悬浮字幕视图、四角拖拽缩放与工具栏交互 |
+| `CaptionOverlayView.kt` | 悬浮字幕视图、四角拖拽缩放与工具栏交互；整块/每行/无背景、文字描边、译文缩放与对齐 |
 | `MainActivity.kt` | 首页与设置页界面 |
 | `Prefs.kt` | 设置持久化与 Android Keystore 密钥加密 |
 | `AppUpdater.kt` | GitHub Release 自动检查更新、多代理源回退下载、SHA-256 与同签名证书校验 |
@@ -74,7 +76,7 @@
 | `tools/win-capture/sysaudio.cpp` | Windows 原生采集程序 `sysaudio.exe`：`--list` 列出有音频会话的应用，`--pid` 用进程回环抓一个应用树，默认抓默认播放设备并跟随设备切换；输出格式同上 |
 | `Session.kt` | 对应 Android 的 `CaptionService`：管理 `sysaudio` 子进程、从应用资源目录 `models/` 加载识别模型、驱动流水线并支持运行中热更新设置 |
 | `Engines.kt` | `sherpa-onnx` 的桌面端 JNI 封装 |
-| `Overlay.kt` | 透明、置顶、可跨屏拖动与缩放的悬浮字幕窗口及工具栏 |
+| `Overlay.kt` | 透明、置顶、可跨屏拖动与缩放的悬浮字幕窗口及工具栏；整块/每行/无背景、文字描边、译文缩放与对齐 |
 | `App.kt` / `Ui.kt` | 主窗口（首页与设置）、菜单栏 / 系统托盘图标、版本更新检查 |
 | `Prefs.kt` | 桌面端设置持久化；API Key 经 DPAPI 加密存入 `keys.json` |
 | `Main.kt` | 平台差异适配（`isWindows`）、系统代理与直连回退路由、Windows Skiko 软件渲染与系统证书库加载 |

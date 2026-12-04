@@ -65,6 +65,14 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     var captionFont: String get() = str("captionFont") ?: CaptionFonts.SYSTEM; set(v) = put("captionFont" to v)
     /** caption card width as a part of the screen width */
     var widthFrac: Float get() = float("widthFrac", DEFAULT_WIDTH); set(v) = put("widthFrac" to v)
+    /** "block" one card behind all lines, "strip" one pill per line, "none" no background */
+    var bgMode: String get() = str("bgMode") ?: "block"; set(v) = put("bgMode" to v)
+    /** a dark outline around the caption glyphs, for bright video */
+    var outline: Boolean get() = bool("outline", false); set(v) = put("outline" to v)
+    /** translated text size relative to the original size */
+    var translationScale: Float get() = float("translationScale", 1f); set(v) = put("translationScale" to v)
+    /** "center" or "start" */
+    var captionAlign: String get() = str("captionAlign") ?: "center"; set(v) = put("captionAlign" to v)
     /** caption area height as a part of the screen height; 0 = follows the content */
     var heightFrac: Float get() = float("heightFrac", 0f); set(v) = put("heightFrac" to v)
     override var showJa: Boolean get() = bool("showJa", true); set(v) = put("showJa" to v)
@@ -100,6 +108,10 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     /** 精修模型；空 = 复用翻译模型。运行中改了从下一句开始生效。 */
     override val refineModel: String get() = str("refineModel") ?: ""
     var refineModelSetting: String get() = refineModel; set(v) = put("refineModel" to v.trim())
+    /** 本地标点断句（免 key）：停顿处用识别文本判断这句说完没有。下次开始字幕时生效。 */
+    override var localEnds: Boolean get() = bool("localEnds", true); set(v) = put("localEnds" to v)
+    /** 识别结果没有中文标点时，用内置中英标点模型补一遍。下次开始字幕时生效。 */
+    override var punctuate: Boolean get() = bool("punctuate", true); set(v) = put("punctuate" to v)
     /** DIY: 识别语种，和手机端共用同一个键（默认日语） */
     val asrSvLang: String get() = str("asrSvLang") ?: "ja"
     var asrSvLangSetting: String get() = asrSvLang; set(v) = put("asrSvLang" to v)

@@ -1,6 +1,9 @@
 package io.github.korenkrita.simulsub
 
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflinePunctuation
+import com.k2fsa.sherpa.onnx.OfflinePunctuationConfig
+import com.k2fsa.sherpa.onnx.OfflinePunctuationModelConfig
 import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
@@ -19,6 +22,20 @@ private val CJK_GAP = Regex("(?<=[\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]
 
 private fun tidy(s: String): String = s.replace(CJK_GAP, "")
 
+/** models/punct/model.int8.onnx (sherpa-onnx CT-Transformer, Chinese + English); null when not installed. */
+fun punctuationModel(root: File): OfflinePunctuation? = runCatching {
+    val f = File(root, "punct/model.int8.onnx")
+    if (!f.isFile) return@runCatching null
+    OfflinePunctuation(OfflinePunctuationConfig.builder().setModel(
+        OfflinePunctuationModelConfig.builder().setCtTransformer(f.path).setNumThreads(1).build()).build())
+}.getOrNull()
+
+/** Add punctuation only when the text has none of the CJK marks (an already punctuated engine result is left alone). */
+private fun OfflinePunctuation?.withPunctuation(text: String): String {
+    if (this == null || text.isBlank() || text.any { it in "。！？，、；：" }) return text
+    return runCatching { addPunctuation(text) }.getOrDefault(text)
+}
+
 /**
  * The speech models under [modelsDir], same layout as in the phone's APK assets:
  *   asr_sv/model.int8.onnx, asr_sv/tokens.txt  (SenseVoice)
@@ -26,7 +43,8 @@ private fun tidy(s: String): String = s.replace(CJK_GAP, "")
  *
  * @param language "auto" 让它自己判语种；"ja"/"zh"/"en"/"ko"/"yue" 锁死一种。
  */
-class SenseVoiceAsr(root: File, threads: Int, language: String = "ja") : Asr {
+class SenseVoiceAsr(root: File, threads: Int, language: String = "ja",
+                    private val punct: OfflinePunctuation? = null) : Asr {
     private val rec = OfflineRecognizer(OfflineRecognizerConfig.builder().setOfflineModelConfig(OfflineModelConfig.builder()
         .setSenseVoice(OfflineSenseVoiceModelConfig.builder()
             .setModel(File(root, "asr_sv/model.int8.onnx").path)
@@ -36,6 +54,7 @@ class SenseVoiceAsr(root: File, threads: Int, language: String = "ja") : Asr {
         .setDecodingMethod("greedy_search").build())
 
     override fun recognize(samples: FloatArray): String = recognizeTimed(samples).text
+    override fun punctuate(text: String) = punct.withPunctuation(text)
 
     override fun recognizeTimed(samples: FloatArray): Recognition {
         val s = rec.createStream()
@@ -47,7 +66,7 @@ class SenseVoiceAsr(root: File, threads: Int, language: String = "ja") : Asr {
         } finally { s.release() }
     }
 
-    fun release() = rec.release()
+    fun release() { rec.release(); punct?.release() }
 }
 
 /**
@@ -57,7 +76,8 @@ class SenseVoiceAsr(root: File, threads: Int, language: String = "ja") : Asr {
  * forwarded for a future version that supports it. Its BPE tokens have no SentencePiece timings, so the result has no
  * pieces and the pipeline's lost-word repair stays off for this backend.
  */
-class Qwen3Asr(root: File, threads: Int, language: String = "auto") : Asr {
+class Qwen3Asr(root: File, threads: Int, language: String = "auto",
+               private val punct: OfflinePunctuation? = null) : Asr {
     private val dir = File(root, "asr_qwen3")
     private val languageName = when (language) {
         "ja" -> "Japanese"; "zh" -> "Chinese"; "en" -> "English"; "ko" -> "Korean"; "yue" -> "Cantonese"; else -> ""
@@ -88,7 +108,9 @@ class Qwen3Asr(root: File, threads: Int, language: String = "auto") : Asr {
         } finally { s.release() }
     }
 
-    fun release() = rec.release()
+    override fun punctuate(text: String) = punct.withPunctuation(text)
+
+    fun release() { rec.release(); punct?.release() }
 
     companion object {
         /** What tools/fetch-qwen3.sh installs; the settings offer Qwen3 only when all of it is there. */

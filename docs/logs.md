@@ -23,7 +23,7 @@
 
 | 事件类型（`ev`） | 记录时机与包含字段 |
 |---|---|
-| `session_start` | 会话启动时记录：当前场景、源语言与目标语言、断句与译文检查两个开关（`jev_ends` / `jev_check` / `jev_check_jev`，最后一个表示检查是否改走 Jev 而不是自己的模型）、Hybrid 精修开关与精修模型（`hybrid` / `refine_model`）、上文参考句数等；桌面端额外记录 `proxy`（翻译请求所走的代理/直连路由） |
+| `session_start` | 会话启动时记录：当前场景、源语言与目标语言、断句与译文检查两个开关（`jev_ends` / `jev_check` / `jev_check_jev`，最后一个表示检查是否改走 Jev 而不是自己的模型）、本地标点断句（`local_ends`）、自动补标点（`punctuate`）、Hybrid 精修（`hybrid` / `refine_model`）、上文参考句数等；桌面端额外记录 `proxy`（翻译请求所走的代理/直连路由） |
 | `byok` | 记录当前生效的翻译服务配置：服务地址、模型 ID、关闭思考所用的参数、自定义 `User-Agent` 及自定义请求头的**名称列表**（不含 Key 与请求头的值） |
 | `byok_probe` | 首次使用某套「地址 + 模型」时，记录关闭思考参数的探测过程与结果 |
 | `config_change` | 字幕运行期间修改设置时写入：生成新的配置编号 `setup`，后续每条翻译记录中的 `setup` 字段均指向其实际使用的配置编号 |

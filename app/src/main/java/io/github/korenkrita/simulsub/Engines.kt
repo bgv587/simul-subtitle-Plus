@@ -3,6 +3,9 @@ package io.github.korenkrita.simulsub
 import android.content.res.AssetManager
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflinePunctuation
+import com.k2fsa.sherpa.onnx.OfflinePunctuationConfig
+import com.k2fsa.sherpa.onnx.OfflinePunctuationModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
@@ -30,10 +33,26 @@ private val CJK_GAP = Regex("(?<=[\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]
 internal fun tidySenseVoice(s: String): String = s.replace(CJK_GAP, "")
 
 /**
+ * The bundled APK asset models/punct/model.int8.onnx (sherpa-onnx CT-Transformer, Chinese + English).
+ * Null when the model is not bundled or cannot be loaded.
+ */
+fun punctuationModel(assets: AssetManager): OfflinePunctuation? = runCatching {
+    OfflinePunctuation(assets, OfflinePunctuationConfig(OfflinePunctuationModelConfig(
+        ctTransformer = "models/punct/model.int8.onnx", numThreads = 1, debug = false, provider = "cpu")))
+}.getOrNull()
+
+/** Add punctuation only when the text has none of the CJK marks (an already punctuated result is left alone). */
+internal fun OfflinePunctuation?.withPunctuation(text: String): String {
+    if (this == null || text.isBlank() || text.any { it in "。！？，、；：" }) return text
+    return runCatching { addPunctuation(text) }.getOrDefault(text)
+}
+
+/**
  * @param language "auto" 让它自己判语种；"ja" / "zh" / "en" / "ko" 锁死一种。
  *   直播里的碎句只有零点几秒，自动判语种很容易把日语听成中文或英文，锁死语种能消掉这类误判。
  */
-class SenseVoiceAsr(assets: AssetManager, threads: Int, language: String = "auto") : Asr {
+class SenseVoiceAsr(assets: AssetManager, threads: Int, language: String = "auto",
+                    private val punct: OfflinePunctuation? = null) : Asr {
     private val rec = OfflineRecognizer(
         assets,
         OfflineRecognizerConfig(
@@ -53,6 +72,7 @@ class SenseVoiceAsr(assets: AssetManager, threads: Int, language: String = "auto
     )
 
     override fun recognize(samples: FloatArray): String = recognizeTimed(samples).text
+    override fun punctuate(text: String) = punct.withPunctuation(text)
 
     override fun recognizeTimed(samples: FloatArray): Recognition {
         val s = rec.createStream()
@@ -66,7 +86,7 @@ class SenseVoiceAsr(assets: AssetManager, threads: Int, language: String = "auto
         }
     }
 
-    fun release() = rec.release()
+    fun release() { rec.release(); punct?.release() }
 }
 
 /** Silero VAD used only for per-frame speech probability; segmentation is done by [Segmenter]. */

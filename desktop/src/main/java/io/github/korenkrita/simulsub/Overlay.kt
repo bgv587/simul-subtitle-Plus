@@ -28,10 +28,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -146,6 +152,9 @@ fun CaptionCard(
     val size = prefs.textSp.coerceIn(MIN_SP, MAX_SP) * SP_SCALE
     val alpha = prefs.bgAlpha
     val bg = Color(p.bg).copy(alpha = alpha)
+    val scale = prefs.translationScale.coerceIn(0.8f, 1.2f)
+    val align = if (prefs.captionAlign == "start") TextAlign.Start else TextAlign.Center
+    val bgMode = prefs.bgMode
     // with a nearly clear card the text keeps a stronger shadow so it stays readable on video; dark text has none
     val shadow = if (p.shadow) Shadow(Color(0xEE000000), androidx.compose.ui.geometry.Offset(0f, 1.5f), if (alpha < 0.2f) 6f else 4.5f) else null
     val lines by o.lines
@@ -157,8 +166,8 @@ fun CaptionCard(
             if (!l.ja.isNullOrEmpty()) withStyle(SpanStyle(color = Color(p.ja), fontSize = (size * 0.62f).sp)) { append(l.ja); append('\n') }
             starts[i] = length
             // the draft line is visibly separate from the finished sentences above: dimmer, smaller, marked "…"
-            if (l.isFinal) append(l.zh)
-            else withStyle(SpanStyle(color = Color(p.draft), fontSize = (size * 0.85f).sp)) { append("… "); append(l.zh) }
+            if (l.isFinal) withStyle(SpanStyle(fontSize = (size * scale).sp)) { append(l.zh) }
+            else withStyle(SpanStyle(color = Color(p.draft), fontSize = (size * 0.85f * scale).sp)) { append("… "); append(l.zh) }
         }
     }
     // Smooth scroll ([slides]): new text is drawn first where the newest sentence that stays on screen was, then
@@ -191,23 +200,50 @@ fun CaptionCard(
         last.job = scope.launch { animate(d, 0f, animationSpec = tween(SLIDE_MS)) { v, _ -> slide = v } }
     }
     // one callback for good: a new one on every recomposition (a drag recomposes) would lay the text out again
-    val onTextLayout = remember { { r: TextLayoutResult -> last.onLayout(r) } }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val onTextLayout = remember { { r: TextLayoutResult -> textLayout = r; last.onLayout(r) } }
     // magpie's hairline edge on a dark card, so it stands off a dark video; none once the card is nearly clear
     val edge = if (p.shadow && alpha >= 0.2f) Color(0x1AFFFFFF) else Color.Transparent
-    Box(modifier.background(bg, RoundedCornerShape(12.dp)).border(0.5.dp, edge, RoundedCornerShape(12.dp))) {
+    val shape = RoundedCornerShape(12.dp)
+    val cardMod = if (bgMode == "block") Modifier.background(bg, shape).border(0.5.dp, edge, shape) else Modifier
+    Box(modifier.then(cardMod)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
             // newest at the bottom; what does not fit leaves at the top
             // fitting the text, up to [maxHeight]: a long caption never grows past its display
             val area = if (fixedHeight > 0f) Modifier.height(fixedHeight.dp) else Modifier.heightIn(max = maxHeight.dp)
-            if (lines.isNotEmpty() || fixedHeight > 0f) Box(Modifier.fillMaxWidth().then(area).clipToBounds().wrapContentHeight(Alignment.Bottom, unbounded = true)) {
+            if (lines.isNotEmpty() || fixedHeight > 0f) Box(
+                Modifier.fillMaxWidth().then(area).clipToBounds().wrapContentHeight(Alignment.Bottom, unbounded = true)
+                    .drawBehind {
+                        if (bgMode == "strip") textLayout?.let {
+                            drawLineBackgrounds(it, Color(p.bg).copy(alpha = alpha), 4.dp.toPx(), 2.dp.toPx(), 6.dp.toPx())
+                        }
+                    }
+                    .graphicsLayer { translationY = slide }
+            ) {
+                if (prefs.outline) Text(text, color = if (p.shadow) Color(0xEE000000) else Color.White,
+                    fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Medium,
+                    fontFamily = family, textAlign = align, modifier = Modifier.fillMaxWidth(),
+                    style = androidx.compose.ui.text.TextStyle(drawStyle = Stroke(3f)))
                 Text(text, color = Color(p.zh), fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Medium,
-                    fontFamily = family, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().graphicsLayer { translationY = slide },
+                    fontFamily = family, textAlign = align, modifier = Modifier.fillMaxWidth(),
                     style = androidx.compose.ui.text.TextStyle(shadow = shadow), onTextLayout = onTextLayout)
             }
-            diag?.let { Text(it, color = Color(p.stats), fontSize = 15.sp, textAlign = TextAlign.Center,
+            diag?.let { Text(it, color = Color(p.stats), fontSize = 15.sp, textAlign = align,
                 modifier = Modifier.fillMaxWidth().onSizeChanged { s -> diagH = s.height }, maxLines = 3) }
         }
         corners?.invoke(this, Color(p.zh))
+    }
+}
+
+/** One rounded pill per laid-out line, for the "strip" background mode. */
+private fun DrawScope.drawLineBackgrounds(layout: TextLayoutResult, color: Color, padH: Float, padV: Float, radius: Float) {
+    for (i in 0 until layout.lineCount) {
+        val left = layout.getLineLeft(i) - padH
+        val right = layout.getLineRight(i) + padH
+        val top = layout.getLineTop(i) - padV
+        val bottom = layout.getLineBottom(i) + padV
+        if (right <= left || bottom <= top) continue
+        drawRoundRect(color, Offset(left, top), Size(right - left, bottom - top), CornerRadius(radius))
     }
 }
 

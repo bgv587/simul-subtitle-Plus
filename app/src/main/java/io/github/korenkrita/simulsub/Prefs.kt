@@ -68,6 +68,26 @@ class Prefs(ctx: Context) : SessionPrefs {
         get() = sp.getFloat("widthFrac", DEFAULT_WIDTH)
         set(v) = sp.edit().putFloat("widthFrac", v).apply()
 
+    /** "block" one card behind all lines, "strip" one pill per line, "none" no background */
+    var bgMode: String
+        get() = sp.getString("bgMode", "block") ?: "block"
+        set(v) = sp.edit().putString("bgMode", v).apply()
+
+    /** a dark outline around the caption glyphs, for bright video */
+    var outline: Boolean
+        get() = sp.getBoolean("outline", false)
+        set(v) = sp.edit().putBoolean("outline", v).apply()
+
+    /** translated text size relative to the original size */
+    var translationScale: Float
+        get() = sp.getFloat("translationScale", 1f)
+        set(v) = sp.edit().putFloat("translationScale", v).apply()
+
+    /** "center" or "start" */
+    var captionAlign: String
+        get() = sp.getString("captionAlign", "center") ?: "center"
+        set(v) = sp.edit().putString("captionAlign", v).apply()
+
     /** Caption area height as a fraction of the usable screen height; 0 = fit the text (default) */
     var heightFrac: Float
         get() = sp.getFloat("heightFrac", 0f)
@@ -177,6 +197,16 @@ class Prefs(ctx: Context) : SessionPrefs {
     var refineModelSetting: String
         get() = refineModel
         set(v) = sp.edit().putString("refineModel", v.trim()).apply()
+
+    /** 本地标点断句（免 key）：停顿处用识别文本判断这句说完没有。下次开始字幕时生效。 */
+    override var localEnds: Boolean
+        get() = sp.getBoolean("localEnds", true)
+        set(v) = sp.edit().putBoolean("localEnds", v).apply()
+
+    /** 识别结果没有中文标点时，用内置中英标点模型补一遍。下次开始字幕时生效。 */
+    override var punctuate: Boolean
+        get() = sp.getBoolean("punctuate", true)
+        set(v) = sp.edit().putBoolean("punctuate", v).apply()
 
     /** Spoken language (null = auto: Japanese or English) and caption language; read when a session starts. */
     override var sourceLang: Lang?

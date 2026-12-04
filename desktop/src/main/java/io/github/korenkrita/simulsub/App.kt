@@ -368,6 +368,13 @@ private fun CaptionTab() {
         Slider2(Math.round(prefs.textSp.coerceIn(MIN_SP, MAX_SP)).toFloat(), MIN_SP..MAX_SP, (MAX_SP - MIN_SP).toInt() - 1) { prefs.textSp = Math.round(it).toFloat() }
         Label("背景浓淡  ${Math.round(prefs.bgAlpha * 100)}%")
         Slider2(prefs.bgAlpha * 100, 0f..100f, 19) { prefs.bgAlpha = Math.round(it / 5) * 5 / 100f }
+        Label("字幕背景")
+        Seg(listOf("block" to "整块", "strip" to "每行", "none" to "无"), prefs.bgMode) { prefs.bgMode = it }
+        SwitchRow("文字描边", "在文字外加一圈深色边，亮画面或没有背景时更容易看清。", prefs.outline) { prefs.outline = it }
+        Label("译文大小  ${Math.round(prefs.translationScale * 100)}%")
+        Slider2(prefs.translationScale * 100, 80f..120f, 39) { prefs.translationScale = it / 100f }
+        Label("对齐")
+        Seg(listOf("center" to "居中", "start" to "靠左"), prefs.captionAlign) { prefs.captionAlign = it }
     }
     Group("显示") {
         SwitchRow("同时显示原文", null, prefs.showJa) { prefs.showJa = it }
@@ -653,6 +660,10 @@ private fun TranslateTab() {
         Hint("调小出字更快但句子更碎（太碎识别会变差）；调大句子更完整但更晚出现。下次开始字幕时生效。")
         SwitchRow("智能断句（Jev）", "在停顿处把刚识别的话发给 Jev 免费云端模型，问「这句说完了吗」：没说完就等下一段接上，少把一句话切成两半。关掉只按停顿切。需要联网；被限流时自动改按停顿切。下次开始字幕时生效。",
             prefs.jevOn) { prefs.jevOn = it }
+        SwitchRow("本地标点断句（免 key）", "停顿处用刚识别出的文字判断这句说完没有：以逗号、顿号或「けど／から／因为／但是」这类词结尾就再等一段，不联网。Jev 可用时优先问 Jev。下次开始字幕时生效。",
+            prefs.localEnds) { prefs.localEnds = it }
+        SwitchRow("自动补标点（中英）", "识别结果没有中文标点时，用内置的中英标点模型补一遍，断句和翻译都会更准。模型约 72 MB，只在本机运行。下次开始字幕时生效。",
+            prefs.punctuate) { prefs.punctuate = it }
     }
     Group("音频来源（Windows）") {
         val appMode = prefs.captureMode == CAPTURE_APP

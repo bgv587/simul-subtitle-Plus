@@ -76,6 +76,8 @@ class CaptionSessionTest {
         override fun judgeKey(): String? = null
         override val hybridOn = false
         override val refineModel = ""
+        override val localEnds = false
+        override val punctuate = false
         override val endSilenceMs = 350
         override val maxUtteranceMs = 6_000
         override fun jevKey(p: JevProvider): String? = null

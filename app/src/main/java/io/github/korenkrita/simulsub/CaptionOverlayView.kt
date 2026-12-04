@@ -4,13 +4,17 @@ import io.github.korenkrita.simulsub.ServiceStatus.Light
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LineBackgroundSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -41,7 +45,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
      * the TextView keeps by itself (the newest lines in view): the TextView resets its scroll before a frame is drawn,
      * and the offset must survive that.
      */
-    private val text = object : TextView(ctx) {
+    private val text = object : StrokeTextView(ctx) {
         var slidePx = 0
         private var base = 0
         override fun scrollTo(x: Int, y: Int) { base = y; super.scrollTo(x, y - slidePx) }
@@ -57,6 +61,10 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     var textSp = 13f; private set
     var bgAlpha = DEFAULT_ALPHA; private set
     var colors = PALETTES[0]; private set
+    var bgMode = "block"; private set
+    var translationScale = 1f; private set
+    var captionAlign = "center"; private set
+    var outline = false; private set
     private var lastLines: List<Line> = emptyList()
     private var lastStats: String? = null
     var locked = false; private set
@@ -278,14 +286,28 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         textSp = sizeSp; bgAlpha = alpha
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         applyCaptionHeight() // a fixed height is clamped to one line, which depends on the font size
-        bg.setColor(colors.bg and 0x00FFFFFF or ((alpha * 255).toInt().coerceIn(0, 255) shl 24))
+        val block = bgMode == "block"
+        bg.setColor(if (block) colors.bg and 0x00FFFFFF or ((alpha * 255).toInt().coerceIn(0, 255) shl 24) else Color.TRANSPARENT)
         // with a fully transparent card the text keeps a stronger shadow so it stays readable on video;
         // dark text on a light card has none (a black shadow would only blur it)
         if (colors.shadow) text.setShadowLayer(dp(if (alpha < 0.2f) 4f else 3f), 0f, dp(1f), 0xEE000000.toInt())
         else text.setShadowLayer(0f, 0f, 0f, 0)
         // magpie's hairline edge on a dark card, so it stands off a dark video; none once the card is nearly clear
-        bg.setStroke(dp(0.5f).toInt().coerceAtLeast(1), if (colors.shadow && alpha >= 0.2f) 0x1AFFFFFF else 0)
+        bg.setStroke(if (block) dp(0.5f).toInt().coerceAtLeast(1) else 0,
+            if (block && colors.shadow && alpha >= 0.2f) 0x1AFFFFFF else 0)
+        text.gravity = if (captionAlign == "start") Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+        text.setOutline(outline, dp(2f), if (colors.shadow) Color.BLACK else Color.WHITE)
         corners.forEach { it.setColorFilter(colors.zh) }
+        if (lastLines.isNotEmpty() || lastStats != null) setLines(lastLines, lastStats) // strip backgrounds and scale
+    }
+
+    /** Background, outline, translation size and alignment; [applyStyle] then rebuilds the text spans. */
+    fun applyLook(outline: Boolean, bgMode: String, translationScale: Float, captionAlign: String) {
+        this.outline = outline
+        this.bgMode = bgMode
+        this.translationScale = translationScale.coerceIn(0.8f, 1.2f)
+        this.captionAlign = captionAlign
+        applyStyle(textSp, bgAlpha)
     }
 
     /** Text / background colours of the captions; the background keeps the user's opacity. */
@@ -327,8 +349,14 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
             sb.append(l.zh)
             if (!l.isFinal) {
                 sb.setSpan(ForegroundColorSpan(colors.draft), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(android.text.style.RelativeSizeSpan(0.85f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(RelativeSizeSpan(0.85f * translationScale), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else if (translationScale != 1f) {
+                sb.setSpan(RelativeSizeSpan(translationScale), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+        }
+        if (bgMode == "strip" && sb.isNotEmpty()) {
+            val bgColor = colors.bg and 0x00FFFFFF or ((bgAlpha * 255).toInt().coerceIn(0, 255) shl 24)
+            sb.setSpan(LineBg(bgColor, dp(6f), dp(4f), dp(2f)), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text.text = sb
         lineStarts = starts
@@ -591,5 +619,48 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         fun customPalette(zh: Int, ja: Int, bg: Int) = Palette(
             CaptionColors.CUSTOM_ID, CaptionColors.CUSTOM_LABEL, zh, ja,
             CaptionColors.draft(zh, bg), CaptionColors.stats(zh, bg), bg, shadow = CaptionColors.shadow(zh))
+    }
+}
+
+/** A TextView that can draw a stroke behind its glyphs; used for the caption outline. */
+private open class StrokeTextView(ctx: Context) : TextView(ctx) {
+    private var outlineWidth = 0f
+    private var outlineColor = Color.BLACK
+
+    fun setOutline(on: Boolean, width: Float, color: Int) {
+        outlineWidth = if (on) width else 0f
+        outlineColor = color
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (outlineWidth > 0f) {
+            val p = paint
+            val style = p.style; val stroke = p.strokeWidth; val color = p.color
+            p.style = Paint.Style.STROKE; p.strokeWidth = outlineWidth; p.color = outlineColor
+            super.onDraw(canvas)
+            p.style = style; p.strokeWidth = stroke; p.color = color
+        }
+        super.onDraw(canvas)
+    }
+}
+
+/** One rounded background per laid-out line, for the "strip" background mode. */
+private class LineBg(
+    private val color: Int,
+    private val radius: Float,
+    private val padH: Float,
+    private val padV: Float,
+) : LineBackgroundSpan {
+    override fun drawBackground(
+        c: Canvas, paint: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
+        text: CharSequence, start: Int, end: Int, lnum: Int,
+    ) {
+        val oldColor = paint.color; val oldStyle = paint.style
+        paint.color = color
+        paint.style = Paint.Style.FILL
+        c.drawRoundRect(left - padH, top - padV, right + padH, bottom + padV, radius, radius, paint)
+        paint.color = oldColor
+        paint.style = oldStyle
     }
 }

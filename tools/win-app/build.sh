@@ -24,7 +24,7 @@ fetch "$GH/sherpa-onnx-native-lib-win-x64-$SHERPA.jar" "$W/sherpa-win.jar"
 # 2. the speech models, checked by ./setup.sh (it fetches what is missing)
 "$ROOT/setup.sh" >/dev/null
 mkdir -p "$R/models"
-cp -R "$ROOT/models/asr_sv" "$ROOT/models/vad" "$R/models/"
+cp -R "$ROOT/models/asr_sv" "$ROOT/models/vad" "$ROOT/models/punct" "$R/models/"
 # Qwen3-ASR is optional (tools/fetch-qwen3.sh, ~940 MiB); it makes the zip that much bigger
 if [ -d "$ROOT/models/asr_qwen3" ]; then cp -R "$ROOT/models/asr_qwen3" "$R/models/"; fi
 

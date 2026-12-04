@@ -718,6 +718,38 @@ class PipelineTest {
         assertEquals("zh(犬)", out.single { it.isFinal }.zh)
     }
 
+    /** The engine's punctuation model is applied before the caption and the translation see the text. */
+    @Test
+    fun punctuatedRecognitionIsShownWithItsPunctuation() {
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val asr = object : Asr {
+            override fun recognize(samples: FloatArray) = "今天天气不错"
+            override fun punctuate(text: String) = "$text。"
+        }
+        val p = Pipeline(asr, FakeMt(1), { c -> out.add(c); if (c.isFinal) done.countDown() },
+            source = Lang.ZH, target = Target.ZH)
+        p.start()
+        p.submit(job(1, 1, true, 100))
+        assertTrue(done.await(2, TimeUnit.SECONDS)); p.stop(); p.awaitStopped()
+        assertEquals("今天天气不错。", out.single { it.isFinal }.ja)
+        assertEquals("今天天气不错。", out.single { it.isFinal }.zh)
+    }
+    @Test
+    fun recognizedCjkSpacingIsTidiedBeforeItIsShown() {
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val asr = object : Asr { override fun recognize(samples: FloatArray) = "我 用 Steam 玩 游戏" }
+        val p = Pipeline(asr, FakeMt(1), { c -> out.add(c); if (c.isFinal) done.countDown() },
+            source = Lang.ZH, target = Target.ZH)
+        p.start()
+        p.submit(job(1, 1, true, 100))
+        assertTrue(done.await(2, TimeUnit.SECONDS)); p.stop(); p.awaitStopped()
+        val c = out.single { it.isFinal }
+        assertEquals("我用 Steam 玩游戏", c.ja)
+        assertEquals("我用 Steam 玩游戏", c.zh)
+    }
+
     @Test
     fun aSegmentOfNothingButPunctuationIsNeitherTranslatedNorShown() {
         val mt = FakeMt(0)
