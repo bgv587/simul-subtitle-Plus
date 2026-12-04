@@ -17,7 +17,17 @@ private const val DEFAULT_BYOK_MODEL = "qwen-flash"
 class Prefs(ctx: Context) : SessionPrefs {
     private val sp = ctx.getSharedPreferences("jpsub", Context.MODE_PRIVATE)
     // every LLM API request (the session, 测试连接, 生成术语) is made after some Prefs exists
-    init { ByokTranslator.defaultUserAgent = "SimulSub/${BuildConfig.VERSION_NAME}" }
+    init {
+        ByokTranslator.defaultUserAgent = "SimulSub/${BuildConfig.VERSION_NAME}"
+        // The previous build defaulted to one card / centered; realtime-subtitle's look is per-line / left. Move only
+        // those two keys when they still hold the old defaults, and never touch a colour or opacity the user chose.
+        if (!sp.contains("styleVersion")) {
+            val e = sp.edit()
+            if (sp.getString("bgMode", null) == "block") e.putString("bgMode", "strip")
+            if (sp.getString("captionAlign", null) == "center") e.putString("captionAlign", "left")
+            e.putInt("styleVersion", 1).apply()
+        }
+    }
 
     /** Chinese caption size in sp */
     var textSp: Float

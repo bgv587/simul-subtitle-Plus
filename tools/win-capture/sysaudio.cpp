@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <tlhelp32.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -298,8 +299,12 @@ static WAVEFORMATEX* deviceMixFormat() {
 
 /** Captures one process tree; a process that ended (stream invalidated) simply ends the capture. */
 static void captureProcess(DWORD pid, double seconds, ULONGLONG started) {
+    DWORD target = rootProcess(pid);
+    if (target != pid)
+        fprintf(stderr, "sysaudio: audio session pid %lu belongs to the process tree of pid %lu\n",
+                (unsigned long)pid, (unsigned long)target);
     WAVEFORMATEX* format = deviceMixFormat();
-    IAudioClient* client = activateProcess(pid);
+    IAudioClient* client = activateProcess(target);
     fprintf(stderr, "sysaudio: capturing process tree of pid %lu, %d Hz x %d -> 16 kHz mono\n", (unsigned long)pid,
             (int)format->nSamplesPerSec, format->nChannels);
     fflush(stderr);
@@ -334,8 +339,38 @@ static std::string processName(DWORD pid) {
     return name;
 }
 
-static std::string jsonEscape(const std::string& s) {
-    std::string o;
+/**
+ * The topmost ancestor with the same exe name. A browser's audio session belongs to a child utility
+ * (msedge.exe --type=utility --utility-sub-type=audio), while process loopback includes only the target and its
+ * descendants; targeting that utility captures nothing. Walking up to the browser root makes the whole tree included.
+ */
+static DWORD rootProcess(DWORD pid) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return pid;
+    std::map<DWORD, std::pair<DWORD, std::wstring>> procs;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    if (Process32FirstW(snap, &e)) {
+        do {
+            procs[e.th32ProcessID] = { e.th32ParentProcessID, e.szExeFile };
+        } while (Process32NextW(snap, &e));
+    }
+    CloseHandle(snap);
+    auto self = procs.find(pid);
+    if (self == procs.end() || self->second.second.empty()) return pid;
+    const std::wstring name = self->second.second;
+    DWORD cur = pid;
+    for (int i = 0; i < 64; i++) {
+        auto it = procs.find(cur);
+        if (it == procs.end()) break;
+        auto parent = procs.find(it->second.first);
+        if (parent == procs.end() || _wcsicmp(parent->second.second.c_str(), name.c_str()) != 0) break;
+        cur = parent->first;
+    }
+    return cur;
+}
+
+static std::string jsonEscape(const std::string& s) {    std::string o;
     o.reserve(s.size() + 8);
     for (unsigned char c : s) {
         switch (c) {
@@ -375,7 +410,7 @@ static void listAudioApps() {
     hr = manager->GetSessionEnumerator(&sessions);
     if (FAILED(hr)) fail("GetSessionEnumerator", hr);
 
-    std::map<DWORD, std::pair<std::string, std::string>> byPid; // pid -> (name, state)
+    std::map<DWORD, std::pair<std::string, std::string>> byPid; // root pid -> (name, state)
     int count = 0;
     sessions->GetCount(&count);
     for (int i = 0; i < count; i++) {
@@ -388,11 +423,16 @@ static void listAudioApps() {
             ctl2->GetProcessId(&pid);
             ctl2->GetState(&state);
             if (pid != 0 && state != AudioSessionStateExpired) {
+                // a browser's session belongs to an audio utility child: list its root so --pid includes the tree
+                DWORD root = rootProcess(pid);
                 std::string st = stateName(state);
-                auto it = byPid.find(pid);
+                auto it = byPid.find(root);
                 // keep the active state when several sessions of one process report differently
-                if (it == byPid.end() || (st == "active" && it->second.second != "active"))
-                    byPid[pid] = { processName(pid), st };
+                if (it == byPid.end() || (st == "active" && it->second.second != "active")) {
+                    std::string name = processName(root);
+                    if (name.empty()) name = processName(pid);
+                    byPid[root] = { name, st };
+                }
             }
             ctl2->Release();
         }

@@ -26,6 +26,18 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     private val rev = mutableIntStateOf(0)
     private val listeners = CopyOnWriteArrayList<(String) -> Unit>()
 
+    // The previous build defaulted to one card / centered; realtime-subtitle's look is per-line / left. Move only
+    // those two keys when they still hold the old defaults, and never touch a colour or opacity the user chose.
+    init {
+        if (!json.has("styleVersion")) {
+            val kv = mutableListOf<Pair<String, Any?>>()
+            if (json.optString("bgMode") == "block") kv += "bgMode" to "strip"
+            if (json.optString("captionAlign") == "center") kv += "captionAlign" to "left"
+            kv += "styleVersion" to 1
+            put(*kv.toTypedArray())
+        }
+    }
+
     private fun <T> get(read: JSONObject.() -> T): T { rev.intValue; return synchronized(lock) { json.read() } }
     private fun put(vararg kv: Pair<String, Any?>) {
         synchronized(lock) {
