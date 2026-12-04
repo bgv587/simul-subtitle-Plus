@@ -62,17 +62,17 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     fun paletteOf(): Palette = if (palette == CaptionColors.CUSTOM_ID) customOf() else palette(palette)
     fun customOf(): Palette = customPalette(colorZh, colorJa, colorBg)
     /** caption font: "system", an installed file name, or "file:<absolute path>" (see CaptionFonts) */
-    var captionFont: String get() = str("captionFont") ?: CaptionFonts.SYSTEM; set(v) = put("captionFont" to v)
+    var captionFont: String get() = str("captionFont") ?: "msyh.ttc"; set(v) = put("captionFont" to v)
     /** caption card width as a part of the screen width */
     var widthFrac: Float get() = float("widthFrac", DEFAULT_WIDTH); set(v) = put("widthFrac" to v)
     /** "block" one card behind all lines, "strip" one pill per line, "none" no background */
-    var bgMode: String get() = str("bgMode") ?: "block"; set(v) = put("bgMode" to v)
+    var bgMode: String get() = str("bgMode") ?: "strip"; set(v) = put("bgMode" to v)
     /** a dark outline around the caption glyphs, for bright video */
     var outline: Boolean get() = bool("outline", false); set(v) = put("outline" to v)
     /** translated text size relative to the original size */
     var translationScale: Float get() = float("translationScale", 1f); set(v) = put("translationScale" to v)
     /** "center" or "start" */
-    var captionAlign: String get() = str("captionAlign") ?: "center"; set(v) = put("captionAlign" to v)
+    var captionAlign: String get() = str("captionAlign") ?: "left"; set(v) = put("captionAlign" to v)
     /** caption area height as a part of the screen height; 0 = follows the content */
     var heightFrac: Float get() = float("heightFrac", 0f); set(v) = put("heightFrac" to v)
     override var showJa: Boolean get() = bool("showJa", true); set(v) = put("showJa" to v)
@@ -243,13 +243,14 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     /** Back to the defaults of the caption look (「恢复默认」 on 字幕). */
     fun resetStyle() = put("textSp" to null, "bgAlpha" to null, "palette" to null, "captionFont" to null,
         "widthFrac" to null, "heightFrac" to null,
+        "bgMode" to null, "outline" to null, "translationScale" to null, "captionAlign" to null,
         "showJa" to null, "showStats" to null, "keepSentences" to null, "keepChars" to null)
 
     companion object {
         const val DEFAULT_WIDTH = 0.90f
         // 0.40 on the phone; a desk screen has room for a narrower card (about 300 points on a 1512-wide display)
         const val MIN_WIDTH = 0.20f
-        const val DEFAULT_ALPHA = 0.78f
+        const val DEFAULT_ALPHA = 0.59f
         val prefs by lazy { Prefs(File(dataDir, "settings.json")) }
     }
 }

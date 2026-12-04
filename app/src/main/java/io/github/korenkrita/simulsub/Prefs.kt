@@ -70,7 +70,7 @@ class Prefs(ctx: Context) : SessionPrefs {
 
     /** "block" one card behind all lines, "strip" one pill per line, "none" no background */
     var bgMode: String
-        get() = sp.getString("bgMode", "block") ?: "block"
+        get() = sp.getString("bgMode", "strip") ?: "strip"
         set(v) = sp.edit().putString("bgMode", v).apply()
 
     /** a dark outline around the caption glyphs, for bright video */
@@ -85,7 +85,7 @@ class Prefs(ctx: Context) : SessionPrefs {
 
     /** "center" or "start" */
     var captionAlign: String
-        get() = sp.getString("captionAlign", "center") ?: "center"
+        get() = sp.getString("captionAlign", "left") ?: "left"
         set(v) = sp.edit().putString("captionAlign", v).apply()
 
     /** Caption area height as a fraction of the usable screen height; 0 = fit the text (default) */

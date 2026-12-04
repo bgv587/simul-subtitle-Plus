@@ -13,10 +13,10 @@ object CaptionColors {
     const val CUSTOM_ID = "custom"
     const val CUSTOM_LABEL = "自定义"
 
-    /** the starting point: 墨色, so a custom scheme nobody edited looks like the default one */
-    val DEFAULT_ZH = 0xFFFFFFFF.toInt()
-    val DEFAULT_JA = 0xCCDCDCE4.toInt()
-    val DEFAULT_BG = 0xFF1A1A1E.toInt()
+    /** the starting point: realtime-subtitle's light-gray text on a 59% black strip/card */
+    val DEFAULT_ZH = 0xFFE5E7EB.toInt()
+    val DEFAULT_JA = 0xFFE5E7EB.toInt()
+    val DEFAULT_BG = 0xFF000000.toInt()
 
     /** how far a derived shade sits on the way into the card */
     private const val DRAFT_INTO_BG = 0.45

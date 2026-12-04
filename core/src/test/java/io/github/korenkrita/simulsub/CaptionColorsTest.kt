@@ -22,8 +22,8 @@ class CaptionColorsTest {
         for (c in listOf(CaptionColors.DEFAULT_ZH, CaptionColors.DEFAULT_JA, 0xFF000000.toInt(), 0x80FF8040.toInt())) {
             assertEquals(c, CaptionColors.parse(CaptionColors.hex(c)))
         }
-        assertEquals("FFFFFF", CaptionColors.hex(CaptionColors.DEFAULT_ZH))
-        assertEquals("CCDCDCE4", CaptionColors.hex(CaptionColors.DEFAULT_JA))
+        assertEquals("E5E7EB", CaptionColors.hex(CaptionColors.DEFAULT_ZH))
+        assertEquals("E5E7EB", CaptionColors.hex(CaptionColors.DEFAULT_JA))
     }
 
     @Test

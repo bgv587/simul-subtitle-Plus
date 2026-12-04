@@ -75,7 +75,7 @@ class Palette(val id: String, val label: String, val zh: Long, val ja: Long, val
 
 /** The phone's caption colour schemes; the first is the default. ids are stored in settings, keep them stable. */
 val PALETTES = listOf(
-    Palette("ink", "墨色", 0xFFFFFFFF, 0xCCDCDCE4, 0xFFB9B9C1, 0xFFA5B4FC, 0xFF1A1A1E),
+    Palette("ink", "墨色", 0xFFE5E7EB, 0xFFE5E7EB, 0xFF60A5FA, 0xFF9CA3AF, 0xFF000000),
     Palette("white", "经典白", 0xFFFFFFFF, 0xCCDCD8F0, 0xFFB9B5C9, 0xFFB4ACFA, 0xFF100E1A),
     Palette("yellow", "影院黄", 0xFFFFE066, 0xCCFFF3C4, 0xFFCFC48F, 0xFFFFC94D, 0xFF000000),
     Palette("mint", "薄荷绿", 0xFFA7F3D0, 0xCCD1FAE5, 0xFF8CBBA6, 0xFF6EE7B7, 0xFF0B1F1A),
@@ -160,10 +160,12 @@ fun CaptionCard(
     val lines by o.lines
     val diag by o.diag
     val starts = IntArray(lines.size)
+    val jaFamily = CaptionFonts.family("YuGothM.ttc") ?: family
     val text = buildAnnotatedString {
         lines.forEachIndexed { i, l ->
             if (i > 0) append('\n')
-            if (!l.ja.isNullOrEmpty()) withStyle(SpanStyle(color = Color(p.ja), fontSize = (size * 0.62f).sp)) { append(l.ja); append('\n') }
+            if (!l.ja.isNullOrEmpty()) withStyle(SpanStyle(color = Color(p.ja), fontSize = (size * 0.62f).sp,
+                fontFamily = jaFamily)) { append(l.ja); append('\n') }
             starts[i] = length
             // the draft line is visibly separate from the finished sentences above: dimmer, smaller, marked "…"
             if (l.isFinal) withStyle(SpanStyle(fontSize = (size * scale).sp)) { append(l.zh) }
@@ -221,10 +223,10 @@ fun CaptionCard(
                     .graphicsLayer { translationY = slide }
             ) {
                 if (prefs.outline) Text(text, color = if (p.shadow) Color(0xEE000000) else Color.White,
-                    fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Medium,
+                    fontSize = size.sp, lineHeight = (size * 1.45f).sp, fontWeight = FontWeight.Normal,
                     fontFamily = family, textAlign = align, modifier = Modifier.fillMaxWidth(),
                     style = androidx.compose.ui.text.TextStyle(drawStyle = Stroke(3f)))
-                Text(text, color = Color(p.zh), fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight.Medium,
+                Text(text, color = Color(p.zh), fontSize = size.sp, lineHeight = (size * 1.45f).sp, fontWeight = FontWeight.Normal,
                     fontFamily = family, textAlign = align, modifier = Modifier.fillMaxWidth(),
                     style = androidx.compose.ui.text.TextStyle(shadow = shadow), onTextLayout = onTextLayout)
             }

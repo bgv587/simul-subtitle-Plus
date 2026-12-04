@@ -61,9 +61,9 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     var textSp = 13f; private set
     var bgAlpha = DEFAULT_ALPHA; private set
     var colors = PALETTES[0]; private set
-    var bgMode = "block"; private set
+    var bgMode = "strip"; private set
     var translationScale = 1f; private set
-    var captionAlign = "center"; private set
+    var captionAlign = "left"; private set
     var outline = false; private set
     private var lastLines: List<Line> = emptyList()
     private var lastStats: String? = null
@@ -231,7 +231,8 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
             setShadowLayer(dp(3f), 0f, dp(1f), 0xCC000000.toInt())
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            setLineSpacing(0f, 1.45f)
             setLineSpacing(dp(2f), 1f)
         }
         stats.apply {
@@ -356,7 +357,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         }
         if (bgMode == "strip" && sb.isNotEmpty()) {
             val bgColor = colors.bg and 0x00FFFFFF or ((bgAlpha * 255).toInt().coerceIn(0, 255) shl 24)
-            sb.setSpan(LineBg(bgColor, dp(6f), dp(4f), dp(2f)), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(LineBg(bgColor, dp(4f), dp(maxOf(5f, textSp * 0.26f)), dp(0.8f)), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text.text = sb
         lineStarts = starts
@@ -592,7 +593,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         const val MIN_SP = 5f
         const val MAX_SP = 36f
         /** Card opacity when the user has not set one: magpie's ink card at 78%. */
-        const val DEFAULT_ALPHA = 0.78f
+        const val DEFAULT_ALPHA = 0.59f
         /** Space between the caption card and the toolbar. */
         const val TOOLBAR_GAP_DP = 6f
         /** how long new lines take to slide into place */
@@ -601,7 +602,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         /** Caption colour schemes; the first is the default. ids are stored in prefs, keep them stable. */
         val PALETTES = listOf(
             // magpie's ink card (#1a1a1e) with its quiet greys and indigo; the default since 0.6
-            Palette("ink", "墨色", 0xFFFFFFFF.toInt(), 0xCCDCDCE4.toInt(), 0xFFB9B9C1.toInt(), 0xFFA5B4FC.toInt(), 0xFF1A1A1E.toInt()),
+            Palette("ink", "墨色", 0xFFE5E7EB.toInt(), 0xFFE5E7EB.toInt(), 0xFF60A5FA.toInt(), 0xFF9CA3AF.toInt(), 0xFF000000.toInt()),
             Palette("white", "经典白", 0xFFFFFFFF.toInt(), 0xCCDCD8F0.toInt(), 0xFFB9B5C9.toInt(), 0xFFB4ACFA.toInt(), 0xFF100E1A.toInt()),
             Palette("yellow", "影院黄", 0xFFFFE066.toInt(), 0xCCFFF3C4.toInt(), 0xFFCFC48F.toInt(), 0xFFFFC94D.toInt(), 0xFF000000.toInt()),
             Palette("mint", "薄荷绿", 0xFFA7F3D0.toInt(), 0xCCD1FAE5.toInt(), 0xFF8CBBA6.toInt(), 0xFF6EE7B7.toInt(), 0xFF0B1F1A.toInt()),

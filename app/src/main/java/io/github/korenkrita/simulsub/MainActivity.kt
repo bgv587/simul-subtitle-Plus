@@ -1529,6 +1529,7 @@ class MainActivity : Activity() {
         findViewById<MaterialButton>(R.id.resetStyle).setOnClickListener {
             prefs.setStyle(13f, CaptionOverlayView.DEFAULT_ALPHA); prefs.widthFrac = Prefs.DEFAULT_WIDTH; prefs.showJa = true; prefs.showStats = true
             prefs.keepSentences = CaptionBoard.DEFAULT_SENTENCES; prefs.keepChars = CaptionBoard.DEFAULT_CHARS; prefs.heightFrac = 0f
+            prefs.bgMode = "strip"; prefs.outline = false; prefs.translationScale = 1f; prefs.captionAlign = "left"
             prefs.palette = CaptionOverlayView.PALETTES[0].id; renderPalettes()
             prefs.overlayX = -1; prefs.overlayY = -1; prefs.overlayBottom = -1
             load(); apply()
