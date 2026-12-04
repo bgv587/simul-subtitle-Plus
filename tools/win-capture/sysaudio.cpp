@@ -307,7 +307,7 @@ static void captureProcess(DWORD pid, double seconds, ULONGLONG started) {
                 (unsigned long)pid, (unsigned long)target);
     WAVEFORMATEX* format = deviceMixFormat();
     IAudioClient* client = activateProcess(target);
-    fprintf(stderr, "sysaudio: capturing process tree of pid %lu, %d Hz x %d -> 16 kHz mono\n", (unsigned long)pid,
+    fprintf(stderr, "sysaudio: capturing process tree of pid %lu, %d Hz x %d -> 16 kHz mono\n", (unsigned long)target,
             (int)format->nSamplesPerSec, format->nChannels);
     fflush(stderr);
     runCapture(client, format, seconds, started, false);
