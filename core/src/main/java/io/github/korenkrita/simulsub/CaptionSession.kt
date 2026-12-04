@@ -6,6 +6,10 @@ import io.github.korenkrita.simulsub.ServiceStatus.reason
 import io.github.korenkrita.simulsub.ServiceStatus.serviceWarning
 import java.io.File
 
+/** Audio source values stored in Prefs.captureMode (desktop; the phone uses MediaProjection). */
+const val CAPTURE_DEVICE = "device"
+const val CAPTURE_APP = "app"
+
 /** The settings a session reads; the app's and the desktop's Prefs. */
 interface SessionPrefs {
     /** DIY: 断句在停顿处问 Jev 云端「这句说完了吗」；关 = 只按停顿切。 */
@@ -39,6 +43,10 @@ interface SessionPrefs {
     val localEnds: Boolean
     /** 识别结果没有标点时，用内置中英标点模型补一遍。 */
     val punctuate: Boolean
+    /** Desktop audio source: "device" or "app"; the phone keeps the defaults (it captures by MediaProjection). */
+    val captureMode: String get() = "device"
+    val capturePid: Int get() = 0
+    val captureApp: String get() = ""
     /** DIY: 断句参数（毫秒）——停顿多久算一句、一句话最多多久。 */
     val endSilenceMs: Int
     val maxUtteranceMs: Int
@@ -140,6 +148,8 @@ class CaptionSession(private val host: SessionHost) {
     @Volatile private var onSetupChange: (() -> Unit)? = null
     /** the audio source, under [cancelLock]: cancelled by stop, also while it is being opened */
     private var audio: AudioSource? = null
+    /** bumped when the audio source changes while running: the capture loop reopens the newest source */
+    @Volatile private var audioGeneration = 0
 
     private val prefs = host.prefs
     private val board by lazy { CaptionBoard(prefs.keepSentences, prefs.keepChars) }
@@ -597,70 +607,94 @@ class CaptionSession(private val host: SessionHost) {
      * failed, or no reason to show)
      */
     private fun capture(pl: Pipeline, models: SpeechModels, log: SessionLog?): String? {
-        // opened outside the lock: starting the audio may take a while, and stop must never wait for it
         if (stopping) return null
-        val src = host.openAudio(log)
-        synchronized(cancelLock) {
-            if (stopping) { src.close(); return null } // stop came while it opened: it found nothing to cancel
-            audio = src
-        }
-        try {
-            // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
-            // cuts at the default. The live log showed long waits were utterances that reached the forced cut.
-            // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            // DIY: 两个上限现在来自设置（停顿切段 / 单句最长），默认值仍是原来的 400 / 7000。
-            val judgedMode = jevActive || prefs.localEnds
-            val seg = Segmenter({ pl.submit(it) }, minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
-                endSilenceMs = prefs.endSilenceMs,
-                maxUtteranceMs = if (judgedMode) JEV_MAX_UTTERANCE_MS else prefs.maxUtteranceMs,
-                hintWaitMs = if (judgedMode) (if (jevActive) JEV_WAIT_MS else LOCAL_WAIT_MS) else 0, holdHint = pl::holdHint,
-                judged = pl::judged, plainMaxUtteranceMs = prefs.maxUtteranceMs,
-                askSilenceMs = JEV_ASK_SILENCE_MS,
-                earlyCutAfterMs = EARLY_CUT_AFTER_MS, earlyCutSilenceMs = EARLY_CUT_SILENCE_MS)
-            val frame = FloatArray(seg.frameSize)
-            var framesRead = 0L
-            var statSq = 0.0; var statN = 0; var statMaxP = 0f
-            var first = true
-            var wasPaused = false
-            while (!stopping && !overloaded && !failed) {
-                val capturedAt = src.read(frame)
-                if (capturedAt < 0) break // stopped, or the audio ended by itself
-                if (first) {
-                    first = false
-                    // the read time is that of the frame's last sample; its first one starts the transcript
-                    audioStartAt = capturedAt - frame.size * 1000L / 16_000
-                    setStatus("") // audio arrives: the capture is running
-                }
-                if (paused != wasPaused) {
-                    wasPaused = paused
-                    if (wasPaused) seg.flush()
-                    log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume"))
-                }
-                if (wasPaused) continue
-                val f = frame.copyOf()
-                framesRead += f.size
-                val prob = models.vadProb(f)
-                val hal = !src.estimated
-                seg.accept(f, prob, capturedAt, estimated = !hal)
-                // once every ~5 s: proves audio arrives and what the VAD makes of it (silence vs. no capture)
-                var e = 0.0; for (x in f) e += x * x
-                statSq += e; statN += f.size; if (prob > statMaxP) statMaxP = prob
-                if (framesRead % (16_000 * 5) < f.size) {
-                    val rms = Math.sqrt(statSq / statN.coerceAtLeast(1))
-                    host.logInfo("capture: frames=$framesRead rms=${"%.4f".format(rms)} vadMax=${"%.2f".format(statMaxP)} hal=$hal")
-                    log?.write(mapOf("ev" to "capture", "samples" to framesRead, "rms" to rms, "vad_max" to statMaxP.toDouble(), "hal" to hal))
-                    statSq = 0.0; statN = 0; statMaxP = 0f
-                }
+        // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
+        // cuts at the default. The live log showed long waits were utterances that reached the forced cut.
+        // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
+        // DIY: 两个上限现在来自设置（停顿切段 / 单句最长），默认值仍是原来的 400 / 7000。
+        val judgedMode = jevActive || prefs.localEnds
+        fun newSegmenter(start: Long) = Segmenter({ pl.submit(it) }, minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
+            endSilenceMs = prefs.endSilenceMs,
+            maxUtteranceMs = if (judgedMode) JEV_MAX_UTTERANCE_MS else prefs.maxUtteranceMs,
+            hintWaitMs = if (judgedMode) (if (jevActive) JEV_WAIT_MS else LOCAL_WAIT_MS) else 0, holdHint = pl::holdHint,
+            judged = pl::judged, plainMaxUtteranceMs = prefs.maxUtteranceMs,
+            askSilenceMs = JEV_ASK_SILENCE_MS,
+            earlyCutAfterMs = EARLY_CUT_AFTER_MS, earlyCutSilenceMs = EARLY_CUT_SILENCE_MS,
+            startSegmentId = start)
+        var seg = newSegmenter(0)
+        // A settings change while running bumps [audioGeneration] and cancels the current read; the loop then opens
+        // the new source and continues the same session (models, log and caption ids stay).
+        while (!stopping && !overloaded && !failed) {
+            val generation = audioGeneration
+            // opened outside the lock: starting the audio may take a while, and stop must never wait for it
+            val src = host.openAudio(log)
+            var stale = false
+            synchronized(cancelLock) {
+                if (stopping) { src.close(); return null } // stop came while it opened: it found nothing to cancel
+                if (audioGeneration != generation) stale = true else audio = src
             }
-            if (stopping || overloaded) return null
-            // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
-            if (failed) { src.endReason(); return null }
-            seg.flush()
-            return src.endReason()
-        } finally {
-            synchronized(cancelLock) { audio = null }
-            src.close()
+            if (stale) { src.close(); continue } // the source changed while opening: open the newest one
+            var restart = false
+            try {
+                val frame = FloatArray(seg.frameSize)
+                var framesRead = 0L
+                var statSq = 0.0; var statN = 0; var statMaxP = 0f
+                var first = true
+                var wasPaused = false
+                while (!stopping && !overloaded && !failed) {
+                    val capturedAt = src.read(frame)
+                    if (capturedAt < 0) {
+                        // a settings change cancels the read; anything else means the source ended by itself
+                        restart = !stopping && !overloaded && !failed && audioGeneration != generation
+                        break
+                    }
+                    if (first) {
+                        first = false
+                        // keep the session's first sample as the transcript origin; a later source switch is a gap
+                        if (audioStartAt == null) audioStartAt = capturedAt - frame.size * 1000L / 16_000
+                        setStatus("") // audio arrives: the capture is running
+                    }
+                    if (paused != wasPaused) {
+                        wasPaused = paused
+                        if (wasPaused) seg.flush()
+                        log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume"))
+                    }
+                    if (wasPaused) continue
+                    val f = frame.copyOf()
+                    framesRead += f.size
+                    val prob = models.vadProb(f)
+                    val hal = !src.estimated
+                    seg.accept(f, prob, capturedAt, estimated = !hal)
+                    // once every ~5 s: proves audio arrives and what the VAD makes of it (silence vs. no capture)
+                    var e = 0.0; for (x in f) e += x * x
+                    statSq += e; statN += f.size; if (prob > statMaxP) statMaxP = prob
+                    if (framesRead % (16_000 * 5) < f.size) {
+                        val rms = Math.sqrt(statSq / statN.coerceAtLeast(1))
+                        host.logInfo("capture: frames=$framesRead rms=${"%.4f".format(rms)} vadMax=${"%.2f".format(statMaxP)} hal=$hal")
+                        log?.write(mapOf("ev" to "capture", "samples" to framesRead, "rms" to rms, "vad_max" to statMaxP.toDouble(), "hal" to hal))
+                        statSq = 0.0; statN = 0; statMaxP = 0f
+                    }
+                }
+                if (restart) {
+                    // finish the sentence heard so far, then continue the numbering with the new source
+                    seg.flush()
+                    seg = newSegmenter(seg.lastSegmentId)
+                    log?.write(mapOf("ev" to "capture_switch", "mode" to prefs.captureMode,
+                        "pid" to prefs.capturePid.takeIf { prefs.captureMode == CAPTURE_APP },
+                        "app" to prefs.captureApp.takeIf { prefs.captureMode == CAPTURE_APP }))
+                    continue
+                }
+                if (stopping || overloaded) return null
+                // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
+                if (failed) { src.endReason(); return null }
+                seg.flush()
+                return src.endReason()
+            } finally {
+                synchronized(cancelLock) { if (audio === src) audio = null }
+                src.close()
+            }
         }
+        return null
     }
 
     private fun onCaption(c: Caption, log: SessionLog?) {
@@ -753,6 +787,8 @@ class CaptionSession(private val host: SessionHost) {
                 onSetupChange?.invoke()
             }
             "showJa", "showStats", "finalOnly" -> refresh()
+            // the desktop audio source changed: reopen it now instead of waiting for the next session
+            "captureMode", "capturePid", "captureApp" -> restartAudio()
             "keepSentences", "keepChars" -> main.post { if (board.setLimits(prefs.keepSentences, prefs.keepChars)) refresh() }
             // translation settings: the session rebuilds its setup off the UI thread, from the next sentence on
             in setupKeys -> { order?.changed(); onSetupChange?.invoke() }
@@ -762,6 +798,17 @@ class CaptionSession(private val host: SessionHost) {
 
     /** Cancels the audio (the capture loop sees it end). Any thread. */
     private fun stopCapture() { synchronized(cancelLock) { audio?.cancel() } }
+
+    /**
+     * The audio source setting changed while running: cancel the current read and let the capture loop open the new
+     * source, keeping the session, models, log and caption numbering. Any thread.
+     */
+    fun restartAudio() {
+        if (stopping || ended) return
+        audioGeneration++
+        setStatus("正在切换声音来源…")
+        stopCapture()
+    }
 
     /**
      * Never blocks and never frees native objects: the session thread notices [stopping], finishes, waits for the

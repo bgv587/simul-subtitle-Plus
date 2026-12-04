@@ -62,6 +62,8 @@ class Segmenter(
      */
     private val earlyCutAfterMs: Int = 0,
     private val earlyCutSilenceMs: Int = endSilenceMs,
+    /** the previous run's newest segment id: a capture restarted for a new audio source continues the numbering */
+    private val startSegmentId: Long = 0,
 ) {
     private val frameMs = frameSize * 1000 / sampleRate
     private val preRollFrames = preRollMs / frameMs
@@ -73,8 +75,10 @@ class Segmenter(
     private var inSpeech = false
     private var silentFrames = 0
     private var framesSinceDraft = 0
-    private var segmentId = 0L
+    private var segmentId = startSegmentId
     private var revision = 0
+    /** Newest segment handed over, so a restarted capture can continue after it. */
+    val lastSegmentId: Long get() = segmentId
     /** end-of-speech candidate for the current pause: its revision (-1 = none), cut and frames.size when it was emitted */
     private var tailRevision = -1
     private var tailCut = 0

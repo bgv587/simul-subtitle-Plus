@@ -19,6 +19,22 @@ class SegmenterTest {
 
     private fun frameIds(j: AsrJob) = (0 until j.samples.size / frame).map { j.samples[it * frame].toInt() }
 
+    /** Switching the audio source starts a new Segmenter; ids must continue the session, not restart at 1. */
+    @Test
+    fun aRestartedSegmenterContinuesTheSessionNumbering() {
+        val first = ArrayList<AsrJob>()
+        val a = Segmenter(first::add, startSegmentId = 5)
+        run(listOf(true to 1000, false to 500), a)
+        a.flush()
+        assertEquals(6L, first.single { it.isFinal }.segmentId)
+
+        val second = ArrayList<AsrJob>()
+        val b = Segmenter(second::add, startSegmentId = a.lastSegmentId)
+        run(listOf(true to 1000, false to 500), b)
+        b.flush()
+        assertEquals(7L, second.single { it.isFinal }.segmentId)
+    }
+
     @Test
     fun draftsThenOneFinalPerUtterance() {
         val jobs = ArrayList<AsrJob>()

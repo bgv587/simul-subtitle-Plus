@@ -678,28 +678,32 @@ private fun TranslateTab() {
         var apps by remember { mutableStateOf<List<AudioApp>?>(null) }
         var err by remember { mutableStateOf<String?>(null) }
         var tick by remember { mutableIntStateOf(0) }
-        // sysaudio --list blocks (it starts a process): keep it off the UI thread
-        LaunchedEffect(tick) {
+        // sysaudio --list blocks (it starts a process): keep it off the UI thread. Only the app mode needs the list;
+        // showing it in device mode made clicking an app look like "默认输出设备 jumped to 指定应用".
+        LaunchedEffect(appMode, tick) {
+            if (!appMode) { apps = null; err = null; return@LaunchedEffect }
             apps = null
             val found = withContext(Dispatchers.IO) { listAudioApps(sysaudioFile) }
             apps = found
             err = if (found.isEmpty()) "没有找到正在使用默认输出设备的应用，或采集程序不可用。先让它播放一点声音，再点刷新。" else null
         }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (apps == null) "正在读取应用列表…" else "找到 ${apps!!.size} 个应用",
-                fontSize = 13.sp, color = C.text2)
-            Grow()
-            TextBtn("刷新") { tick++ }
-        }
-        val list = apps.orEmpty()
-        if (list.isNotEmpty()) {
-            Label("选择要采集的应用")
-            Dropdown(list.map { it.label }, list.indexOfFirst { it.pid == prefs.capturePid }) { i ->
-                val a = list[i]
-                prefs.setCapture(CAPTURE_APP, a.pid, a.name)
+        if (appMode) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (apps == null) "正在读取应用列表…" else "找到 ${apps!!.size} 个应用",
+                    fontSize = 13.sp, color = C.text2)
+                Grow()
+                TextBtn("刷新") { tick++ }
             }
-        } else err?.let { Hint(it, C.err) }
-        Hint("列表只显示在默认输出设备上有声音会话的应用；浏览器标签页不能单独采集（整个浏览器算一个应用）。下次开始字幕时生效。")
+            val list = apps.orEmpty()
+            if (list.isNotEmpty()) {
+                Label("选择要采集的应用")
+                Dropdown(list.map { it.label }, list.indexOfFirst { it.pid == prefs.capturePid }) { i ->
+                    val a = list[i]
+                    prefs.setCapture(CAPTURE_APP, a.pid, a.name)
+                }
+            } else err?.let { Hint(it, C.err) }
+        }
+        Hint("列表只显示在默认输出设备上有声音会话的应用；浏览器标签页不能单独采集（整个浏览器算一个应用）。切换后立刻生效。")
     }
     Group("译文检查（可选，需要联网）") {
         Hint("建议只在用 qwen-mt 这类单句翻译模型时才打开：它看不到上下文，容易把否定或转折翻反。用 qwen-flash 这类通用模型时通常不必开——每句会多一次请求，延迟约 +0.4 秒。")

@@ -130,10 +130,10 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     /** [ASR_SENSEVOICE] (default) or [ASR_QWEN3]; desktop only (see Qwen3Asr). */
     val asrBackend: String get() = str("asrBackend") ?: ASR_SENSEVOICE
     var asrBackendSetting: String get() = asrBackend; set(v) = put("asrBackend" to v)
-    /** Windows audio source: [CAPTURE_DEVICE] (default output) or [CAPTURE_APP] (one process tree). Next session. */
-    val captureMode: String get() = str("captureMode") ?: CAPTURE_DEVICE
-    val capturePid: Int get() = int("capturePid", 0)
-    val captureApp: String get() = str("captureApp") ?: ""
+    /** Windows audio source: [CAPTURE_DEVICE] (default output) or [CAPTURE_APP] (one process tree). */
+    override val captureMode: String get() = str("captureMode") ?: CAPTURE_DEVICE
+    override val capturePid: Int get() = int("capturePid", 0)
+    override val captureApp: String get() = str("captureApp") ?: ""
     fun setCapture(mode: String, pid: Int, app: String) =
         put("captureMode" to mode, "capturePid" to pid, "captureApp" to app)
     override var finalOnly: Boolean get() = bool("finalOnly", false); set(v) = put("finalOnly" to v)

@@ -4,10 +4,6 @@ import androidx.compose.runtime.mutableStateOf
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/** Audio source values stored in Prefs.captureMode. */
-const val CAPTURE_DEVICE = "device"
-const val CAPTURE_APP = "app"
-
 /** One app in sysaudio --list: a process with an audio session on the default output device. */
 data class AudioApp(val pid: Int, val name: String, val state: String) {
     val active: Boolean get() = state == "active"
