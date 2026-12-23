@@ -6,6 +6,7 @@ local.properties
 .idea/
 app/libs/
 models/
+optional-models/
 tools/mac-e2e/build/
 tools/mac-capture/build/
 tools/mac-app/build/

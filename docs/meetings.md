@@ -45,14 +45,14 @@ Windows 端的「记录」页集成了持久化会议记录、录音、后处理
 
 ## 可选模型下载（不随安装包）
 
-「记录 → 可选模型」里按需下载到 `%APPDATA%\SimulSub\models\`，默认 zip 不包含这些运行库和模型；下载后可离线使用：
+「记录 → 可选模型」里按需下载到**应用旁边的 `optional-models` 目录**（便携版解压目录内，源码运行时是项目根目录；可在界面「保存位置 → 更改位置」改成其他盘目录，**不允许选 C 盘**），默认 zip 不包含这些运行库和模型；下载后可离线使用：
 
 | 组件 | 大小 | 内容 |
 |---|---|---|
 | 说话人分离 + 声纹 | 约 180 MB | 便携 Node 24、diarization-js、onnxruntime-node 1.31.1（含 onnxruntime-common）、pyannote community-1：`segmentation-3.0.onnx`、WeSpeaker `embedding-resnet34.onnx`、PLDA/VBx 参数 |
 | Whisper 精修 | 约 600 MB | whisper.cpp Windows 侧车（`whisper-cli.exe`）与 `ggml-large-v3-turbo-q5_0.bin` |
 
-模型文件下载后按 SHA-256 校验（Whisper 模型校验大小），解压后的运行库位于 `models/diarization/node_modules/` 和 `models/whisper/Release/`。
+模型文件下载后按 SHA-256 校验（Whisper 模型校验大小），解压后的运行库位于 `optional-models/diarization/node_modules/` 和 `optional-models/whisper/Release/`。
 
 ## 说话人分离与声纹
 

@@ -36,7 +36,37 @@ object OptionalModels {
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
     const val WHISPER_MODEL_NAME = "ggml-large-v3-turbo-q5_0.bin"
 
-    val root: File get() = File(dataDir, "models")
+    val root: File
+        get() {
+            System.getProperty("simulsub.optionalModels")?.trim()?.takeIf { it.isNotEmpty() }?.let { return File(it) }
+            Prefs.prefs.optionalModelsDirSetting.trim().takeIf { it.isNotEmpty() }?.let { return File(it) }
+            return defaultRoot()
+        }
+
+    /** Default location: next to the portable app folder, or the repo root in a dev run (never AppData on C:). */
+    private fun defaultRoot(): File {
+        val resources = System.getProperty("compose.application.resources.dir")
+        if (!resources.isNullOrBlank()) {
+            val dir = File(resources)
+            val appDir = dir.parentFile?.parentFile ?: dir
+            return File(appDir, "optional-models")
+        }
+        val repo = System.getProperty("simulsub.root")
+        if (!repo.isNullOrBlank()) return File(repo, "optional-models")
+        return File(dataDir, "optional-models")
+    }
+
+    /** True when [file] is on the Windows system drive (normally C:) where large downloads must not go. */
+    fun isOnSystemDrive(file: File): Boolean {
+        val sys = System.getenv("SystemDrive")?.removeSuffix(":") ?: "C"
+        val drive = file.toPath().toAbsolutePath().root?.toString()?.removeSuffix("\\")?.removeSuffix(":") ?: return false
+        return drive.equals(sys, ignoreCase = true)
+    }
+
+    private fun requireOffSystemDrive() {
+        check(!isOnSystemDrive(root)) { "可选模型保存位置在 C 盘：请在「记录 → 可选模型」点「更改位置」，选其他盘的文件夹" }
+    }
+
     val diarRoot: File get() = File(root, "diarization")
     val diarModels: File get() = File(diarRoot, "models")
     val whisperRoot: File get() = File(root, "whisper")
@@ -64,6 +94,7 @@ object OptionalModels {
 
     /** Install/repair the diarization component; [onProgress] receives (label, received bytes, total bytes). */
     fun installDiarization(onProgress: (String, Long, Long) -> Unit) {
+        requireOffSystemDrive()
         val dir = diarRoot
         dir.mkdirs()
         diarModels.mkdirs()
@@ -126,6 +157,7 @@ object OptionalModels {
 
     /** Install/repair Whisper refinement; [onProgress] receives (label, received bytes, total bytes). */
     fun installWhisper(onProgress: (String, Long, Long) -> Unit) {
+        requireOffSystemDrive()
         val dir = whisperRoot.also { it.mkdirs() }
         val downloads = File(dir, "downloads").also { it.mkdirs() }
         try {

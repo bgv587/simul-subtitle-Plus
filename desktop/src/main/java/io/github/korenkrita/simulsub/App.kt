@@ -1318,8 +1318,36 @@ private fun OptionalModelsSection() {
     var msg by remember { mutableStateOf<String?>(null) }
     val diarReady = remember(tick) { OptionalModels.diarizationInstalled() }
     val whisperReady = remember(tick) { OptionalModels.whisperInstalled() }
+    val modelRoot = remember(tick) { OptionalModels.root }
+    val onSystemDrive = remember(tick, modelRoot) { OptionalModels.isOnSystemDrive(modelRoot) }
     Group("可选模型（按需下载，不随安装包）") {
-        Hint("说话人分离/声纹和 Whisper 精修需要再下载运行库与模型，下载到本机数据目录；默认安装包不包含它们，因此 zip 不会变大。", C.muted)
+        Hint("说话人分离/声纹和 Whisper 精修需要再下载运行库与模型，默认存到应用旁边的 optional-models 目录，不放进 C 盘，也不随安装包分发；可在下面更改保存位置。", C.muted)
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("保存位置：${modelRoot.path}", fontSize = 13.sp, color = C.text2)
+                if (onSystemDrive) Text("当前在 C 盘：请先点「更改位置」选其他盘再下载。", fontSize = 12.sp, color = C.err)
+            }
+            TextBtn("更改位置…", enabled = busy == null) {
+                val chooser = JFileChooser().apply {
+                    dialogTitle = "选择可选模型保存文件夹（不要选 C 盘）"
+                    fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                    currentDirectory = (modelRoot.parentFile ?: modelRoot).takeIf { it.isDirectory }
+                }
+                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                    val dir = chooser.selectedFile
+                    if (OptionalModels.isOnSystemDrive(dir)) {
+                        err = "不要放在 C 盘，请选其他盘的文件夹"; msg = null
+                    } else {
+                        prefs.optionalModelsDirSetting = dir.path
+                        err = null; msg = "保存位置已改为：${dir.path}（已有组件请移动过去或重新下载）"; tick++
+                    }
+                }
+            }
+            if (prefs.optionalModelsDirSetting.isNotBlank()) TextBtn("恢复默认") {
+                prefs.optionalModelsDirSetting = ""
+                err = null; msg = "已恢复默认保存位置：${OptionalModels.root.path}"; tick++
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("说话人分离 + 声纹", fontSize = 15.sp, color = C.text, fontWeight = FontWeight.Medium)
@@ -1330,7 +1358,7 @@ private fun OptionalModelsSection() {
                 )
             }
             if (diarReady) Text("已安装", color = C.ok, fontSize = 13.sp)
-            else Btn("下载", enabled = busy == null) {
+            else Btn("下载", enabled = busy == null && !onSystemDrive) {
                 busy = "正在下载说话人分离组件"; label = ""; pct = null; err = null; msg = null
                 Thread({
                     runCatching {
@@ -1357,7 +1385,7 @@ private fun OptionalModelsSection() {
                 )
             }
             if (whisperReady) Text("已安装", color = C.ok, fontSize = 13.sp)
-            else Btn("下载", enabled = busy == null) {
+            else Btn("下载", enabled = busy == null && !onSystemDrive) {
                 busy = "正在下载 Whisper 精修组件"; label = ""; pct = null; err = null; msg = null
                 Thread({
                     runCatching {

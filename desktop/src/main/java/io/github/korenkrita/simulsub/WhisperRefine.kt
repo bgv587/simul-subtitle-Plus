@@ -58,7 +58,7 @@ fun refineMeetingWithWhisper(
     val totalSeconds = plan.sumOf { maxOf(0.001, it.end - it.start) }
     var doneSeconds = 0.0
 
-    val tmpDir = File(dataDir, "tmp").also { it.mkdirs() }
+    val tmpDir = File(OptionalModels.root, "tmp").also { it.mkdirs() }
     val segments = ArrayList<RefinedSegment>()
     try {
         for (run in plan) {

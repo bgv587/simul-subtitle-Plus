@@ -168,6 +168,9 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     var autoMinutes: Boolean get() = bool("autoMinutes", false); set(v) = put("autoMinutes" to v)
     /** After drafting minutes, ask the LLM a second time to verify each claim against the transcript. */
     var verifyMinutes: Boolean get() = bool("verifyMinutes", true); set(v) = put("verifyMinutes" to v)
+    /** Optional diarization/Whisper component folder; empty = next to the app (or repo root in dev). */
+    var optionalModelsDirSetting: String get() = str("optionalModelsDir") ?: ""
+        set(v) = put("optionalModelsDir" to v.trim())
     override var contextOn: Boolean get() = bool("contextOn", true); set(v) = put("contextOn" to v)
     override var contextSentences: Int
         get() = int("contextSentences", Pipeline.PREVIOUS_SENTENCES).coerceIn(1, Pipeline.MAX_PREVIOUS_SENTENCES)

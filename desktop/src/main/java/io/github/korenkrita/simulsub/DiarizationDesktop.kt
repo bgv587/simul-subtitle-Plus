@@ -21,7 +21,7 @@ private fun requireDiarization() {
 /** Run pyannote community-1 on a 16 kHz mono WAV and return its frame-level turns. */
 fun runDiarizationWorker(wav: File, onProgress: (Int, String) -> Unit = { _, _ -> }): DiarizationResult {
     requireDiarization()
-    val tmpDir = File(dataDir, "tmp").also { it.mkdirs() }
+    val tmpDir = File(OptionalModels.root, "tmp").also { it.mkdirs() }
     val out = File.createTempFile("diar-", ".json", tmpDir)
     try {
         val cmd = listOf(
@@ -82,7 +82,7 @@ fun runDiarizationWorker(wav: File, onProgress: (Int, String) -> Unit = { _, _ -
 fun embedAudioClips(wav: File, clips: List<Pair<Double, Double>>): List<FloatArray?> {
     if (clips.isEmpty()) return emptyList()
     requireDiarization()
-    val tmpDir = File(dataDir, "tmp").also { it.mkdirs() }
+    val tmpDir = File(OptionalModels.root, "tmp").also { it.mkdirs() }
     val clipsFile = File.createTempFile("clips-", ".json", tmpDir)
     val out = File.createTempFile("embed-", ".json", tmpDir)
     try {

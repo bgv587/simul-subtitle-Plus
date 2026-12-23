@@ -11,7 +11,7 @@
 
 ## 未发布
 
-- **加** 可选模型按需下载（桌面端）：`%APPDATA%\SimulSub\models\` 下单独下载，不塞进默认 zip。说话人分离 + 声纹约 180 MB（便携 Node 24、diarization-js、onnxruntime-node 1.31.1、pyannote community-1 的 segmentation-3.0/WeSpeaker ResNet34/PLDA-VBx）；Whisper 精修约 600 MB（whisper.cpp `whisper-cli.exe` + `ggml-large-v3-turbo-q5_0.bin`）。下载带进度、模型 SHA-256 校验，可断点续传
+- **加** 可选模型按需下载（桌面端）：单独下载到应用旁边的 `optional-models` 目录（源码运行是项目根目录，界面可改到其他盘目录，禁止选 C 盘），不塞进默认 zip。说话人分离 + 声纹约 180 MB（便携 Node 24、diarization-js、onnxruntime-node 1.31.1、pyannote community-1 的 segmentation-3.0/WeSpeaker ResNet34/PLDA-VBx）；Whisper 精修约 600 MB（whisper.cpp `whisper-cli.exe` + `ggml-large-v3-turbo-q5_0.bin`）。下载带进度、模型 SHA-256 校验，可断点续传
 - **加** 说话人分离与声纹（桌面端）：会议详情「区分说话人」读取已存 WAV，跑 dsh-meeting 同款 pyannote community-1 管线（滑窗分割、WeSpeaker 声纹、PLDA+AHC+VBx）；每条字幕按覆盖语音严格多数归属，50/50 或置信度低留空；编号按首次出现重排。支持改名并保存到会议；每句可「存声纹」登记到本机 `voiceprints.json`，之后自动匹配（余弦≥0.55 且领先≥0.08）；「本机声纹」区可删除/清空
 - **加** Whisper 精修（桌面端）：按语言把字幕分成同语言连续段，调用 whisper.cpp 侧车；结果挂到原字幕 `refined` 字段，不替换原文/时间轴；过滤字幕组/广告幻觉和长度异常；字幕下方显示 `Whisper：…`，导出和纪要优先使用精修原文
 - **改** 纪要转写锚点带说话人名字，原文列在译文为空时使用精修文本
