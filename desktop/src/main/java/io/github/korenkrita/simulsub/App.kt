@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1004,10 +1005,170 @@ private fun PageTab() {
 // ---- 记录 --------------------------------------------------------------------------------------------------
 
 @Composable
+private fun MeetingsSection() {
+    val store = remember { meetingStore() }
+    var tick by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
+    val meetings = remember(tick) { store.list() }
+    val rec = selected?.let { id -> meetings.firstOrNull { it.id == id } } ?: meetings.firstOrNull()
+
+    Group("会议记录（录音、转写、纪要）") {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Btn("导入录音…", primary = true, enabled = busy == null) {
+                val chooser = JFileChooser().apply {
+                    dialogTitle = "导入录音（WAV 可直接；MP3/M4A/FLAC/OGG 需要 ffmpeg）"
+                    fileFilter = FileNameExtensionFilter("音频 (*.wav, *.mp3, *.m4a, *.flac, *.ogg)",
+                        "wav", "mp3", "m4a", "flac", "ogg")
+                }
+                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                    val file = chooser.selectedFile
+                    busy = "正在识别 ${file.name}…（首次导入会加载模型）"; err = null; msg = null
+                    Thread({
+                        runCatching { importAudioMeeting(file, store, prefs) }
+                            .onSuccess { r -> java.awt.EventQueue.invokeLater {
+                                busy = null; selected = r.id; tick++; msg = "已导入：${r.title}（${r.lines.size} 句）"
+                            } }
+                            .onFailure { e -> java.awt.EventQueue.invokeLater {
+                                busy = null; err = "导入失败：${e.message ?: e.javaClass.simpleName}"
+                            } }
+                    }, "jpsub-import").start()
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(if (busy != null) busy!! else "共 ${meetings.size} 条会议", fontSize = 13.sp, color = C.text2)
+            Grow()
+            TextBtn("刷新") { tick++ }
+        }
+        Hint("每次开始字幕可自动保存一条会议记录，并录下 16 kHz 单声道 WAV；也可以导入已有录音，按当前识别/翻译/场景设置离线转写。录音保存在本机，删除会议会一并删除录音。")
+        SwitchRow("保存每次字幕为会议记录", "停止字幕后写入本机会议历史（标题、时间、逐句原文和译文）。", prefs.saveMeetings) { prefs.saveMeetings = it }
+        SwitchRow("同时保存录音（WAV）", "把这次采集到的系统声音存成 16 kHz 单声道 WAV，方便回听和导入。1 小时约 115 MB。", prefs.saveMeetingAudio) { prefs.saveMeetingAudio = it }
+        SwitchRow("停止后自动生成纪要", "停止字幕并保存会议后，用当前 LLM API 自动生成结构化纪要；会多一次模型请求。", prefs.autoMinutes) { prefs.autoMinutes = it }
+        err?.let { Hint(it, C.err) }
+        msg?.let { Hint(it, C.ok) }
+
+        if (meetings.isEmpty()) {
+            Hint("还没有会议记录。开始一次字幕（或点「导入录音」）后，会议会保存在这里。")
+            return@Group
+        }
+        Divider()
+        Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+            for (m in meetings) {
+                val sel = m.id == rec?.id
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).background(
+                    if (sel) C.segTrack else Color.Transparent, RoundedCornerShape(6.dp))
+                    .clickable { selected = m.id }.padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(m.title, fontSize = 14.sp, color = C.text, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                        Text("${m.startedAt} · ${TranscriptExport.duration(m.durationMs)} · ${m.lines.size} 句" +
+                            (if (m.audioFile != null) " · 有录音" else "") +
+                            (if (m.minutes != null) " · 有纪要" else "") +
+                            (if (m.imported) " · 导入" else ""), fontSize = 12.sp, color = C.muted)
+                    }
+                    if (confirmDelete == m.id) {
+                        TextBtn("取消") { confirmDelete = null }
+                        TextBtn("确认删除", danger = true) {
+                            store.delete(m.id); confirmDelete = null
+                            if (selected == m.id) selected = null
+                            tick++; msg = "已删除会议"; err = null
+                        }
+                    } else TextBtn("删除", danger = true) { confirmDelete = m.id }
+                }
+            }
+        }
+        if (rec != null) {
+            Divider()
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(rec.title, fontSize = 16.sp, color = C.text, fontWeight = FontWeight.SemiBold)
+                    Text("${rec.startedAt} · ${TranscriptExport.duration(rec.durationMs)} · ${rec.sourceLang} → ${rec.targetLang} · ${rec.engine}",
+                        fontSize = 12.sp, color = C.muted)
+                }
+                if (rec.audioFile != null) TextBtn("播放录音") {
+                    val f = store.audioFile(rec)
+                    if (f == null) err = "找不到这条会议的录音文件" else runCatching { Desktop.getDesktop().open(f) }
+                        .onFailure { err = "打不开录音：${it.message ?: it.javaClass.simpleName}" }
+                }
+                TextBtn("导出转写…") {
+                    val format = prefs.exportFormat
+                    val meta = TranscriptMeta(rec.title, rec.startedAt, maxOf(rec.durationMs, rec.lines.lastOrNull()?.endMs ?: 0),
+                        rec.sourceLang, rec.targetLang, rec.scene, rec.engine)
+                    val lines = rec.lines.map { TranscriptLine(it.id, it.startMs, it.endMs, it.source, it.target) }
+                    val body = TranscriptExport.format(format, meta, lines, TranscriptOptions(
+                        includeSource = prefs.exportSource, includeTimestamps = prefs.exportTimestamps, includeMeta = prefs.exportMeta))
+                    val chooser = JFileChooser().apply {
+                        dialogTitle = "导出转写"
+                        fileFilter = FileNameExtensionFilter("${format.label} (*.${format.extension})", format.extension)
+                        selectedFile = File("${rec.title.replace(Regex("[\\\\/:*?\"<>|]"), "_")}.${format.extension}")
+                    }
+                    if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        var f = chooser.selectedFile
+                        if (!f.name.lowercase().endsWith(".${format.extension}")) f = File(f.parentFile, f.name + ".${format.extension}")
+                        runCatching { f.writeText(body, Charsets.UTF_8) }.onSuccess { msg = "已导出：${f.path}" }
+                            .onFailure { e -> err = "导出失败：${e.message}" }
+                    }
+                }
+                Btn("生成纪要", primary = true, enabled = busy == null && rec.lines.isNotEmpty()) {
+                    busy = "正在生成纪要…"; err = null; msg = null
+                    Thread({
+                        runCatching { generateMinutesForRecord(rec, store, prefs) }
+                            .onSuccess { java.awt.EventQueue.invokeLater {
+                                busy = null; tick++; msg = "纪要已生成"
+                            } }
+                            .onFailure { e -> java.awt.EventQueue.invokeLater {
+                                busy = null; err = "纪要生成失败：${e.message ?: e.javaClass.simpleName}"
+                            } }
+                    }, "jpsub-minutes").start()
+                }
+                if (rec.minutes != null) {
+                    Spacer(Modifier.width(6.dp))
+                    TextBtn("导出纪要…") {
+                        val chooser = JFileChooser().apply {
+                            dialogTitle = "导出会议纪要"
+                            selectedFile = File("会议纪要-${rec.title.replace(Regex("[\\\\/:*?\"<>|]"), "_")}.md")
+                        }
+                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                            var f = chooser.selectedFile
+                            if (!f.name.lowercase().endsWith(".md")) f = File(f.parentFile, f.name + ".md")
+                            runCatching { f.writeText(rec.minutes!!, Charsets.UTF_8) }
+                                .onSuccess { msg = "已导出：${f.path}" }
+                                .onFailure { e -> err = "导出失败：${e.message}" }
+                        }
+                    }
+                }
+            }
+            if (rec.lines.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
+                    for (l in rec.lines) {
+                        val text = l.target.ifBlank { l.source }
+                        Text("[${TranscriptExport.clock(l.startMs)}] ${text.replace('\n', ' ')}", fontSize = 13.sp,
+                            color = C.text2, lineHeight = 18.sp)
+                        if (l.target.isNotBlank() && l.source.isNotBlank() && l.source != l.target)
+                            Text("    ${l.source.replace('\n', ' ')}", fontSize = 11.sp, color = C.muted, lineHeight = 15.sp)
+                    }
+                }
+            }
+            rec.minutes?.let { md ->
+                Text("纪要" + (rec.minutesAt?.let { " · $it" } ?: ""), fontSize = 14.sp, color = C.text,
+                    fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+                Text(md, fontSize = 13.sp, color = C.text2, lineHeight = 20.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
+            }
+        }
+    }
+}
+
+@Composable
 private fun LogsTab() {
     var tick by remember { mutableIntStateOf(0) } // relists after a change, and every few seconds (a session may end)
     LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
     tick.let { }
+    MeetingsSection()
     Group("导出会议记录") {
         val paused by CaptionService.pausedState
         val sessions = MeetingTranscript.sessions()

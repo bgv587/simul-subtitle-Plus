@@ -160,6 +160,12 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     var exportSource: Boolean get() = bool("exportSource", true); set(v) = put("exportSource" to v)
     var exportTimestamps: Boolean get() = bool("exportTimestamps", true); set(v) = put("exportTimestamps" to v)
     var exportMeta: Boolean get() = bool("exportMeta", true); set(v) = put("exportMeta" to v)
+    /** Save every caption session as a persistent meeting (JSON + optional WAV) under meetings/. */
+    var saveMeetings: Boolean get() = bool("saveMeetings", true); set(v) = put("saveMeetings" to v)
+    /** Record the session's audio as 16 kHz mono WAV next to its meeting record. */
+    var saveMeetingAudio: Boolean get() = bool("saveMeetingAudio", true); set(v) = put("saveMeetingAudio" to v)
+    /** Generate minutes with the LLM as soon as a saved meeting ends. */
+    var autoMinutes: Boolean get() = bool("autoMinutes", false); set(v) = put("autoMinutes" to v)
     override var contextOn: Boolean get() = bool("contextOn", true); set(v) = put("contextOn" to v)
     override var contextSentences: Int
         get() = int("contextSentences", Pipeline.PREVIOUS_SENTENCES).coerceIn(1, Pipeline.MAX_PREVIOUS_SENTENCES)

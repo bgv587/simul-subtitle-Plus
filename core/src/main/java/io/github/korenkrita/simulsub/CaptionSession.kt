@@ -116,6 +116,8 @@ interface SessionHost {
              mtReason: String?, jevReason: String?)
     /** A finished sentence of this session, for the meeting transcript. Any thread. */
     fun onFinalCaption(line: TranscriptLine) {}
+    /** Raw 16 kHz mono audio frame from the capture loop (for a meeting's WAV); the frame is reused after return. */
+    fun onAudioFrame(samples: FloatArray) {}
     /** The session ended by itself and its captions and message stay until the user ends them. Any thread. */
     fun ended()
     /** The session ended by itself with nothing left to show: close it as the user would. UI thread. */
@@ -660,6 +662,7 @@ class CaptionSession(private val host: SessionHost) {
                         log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume"))
                     }
                     if (wasPaused) continue
+                    host.onAudioFrame(frame)
                     val f = frame.copyOf()
                     framesRead += f.size
                     val prob = models.vadProb(f)

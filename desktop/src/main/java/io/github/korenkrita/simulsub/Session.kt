@@ -52,6 +52,14 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
     /** the sysaudio child of the audio open now; any thread */
     @Volatile private var child: Process? = null
 
+    // meeting recording: a persistent record + optional 16 kHz mono WAV for this session
+    private var meetingStore: MeetingStore? = null
+    private var meetingId: String? = null
+    private var meetingStartedAt: java.time.LocalDateTime? = null
+    private var meetingEngine = ""
+    private var meetingWav: WavWriter? = null
+    private val meetingLines = java.util.Collections.synchronizedList(ArrayList<TranscriptLine>())
+
     override fun post(r: () -> Unit) = java.awt.EventQueue.invokeLater(r)
     override fun postDelayed(r: () -> Unit, ms: Long): AutoCloseable {
         val t = javax.swing.Timer(ms.toInt().coerceAtLeast(0)) { r() }.apply { isRepeats = false; start() }
@@ -160,7 +168,11 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
         overlay.mtLight.value = mtLight; overlay.jevLight.value = jevLight
         overlay.mtReason.value = mtReason; overlay.jevReason.value = jevReason
     }
-    override fun onFinalCaption(line: TranscriptLine) = MeetingTranscript.add(line)
+    override fun onFinalCaption(line: TranscriptLine) {
+        MeetingTranscript.add(line)
+        if (meetingId != null) meetingLines.add(line)
+    }
+    override fun onAudioFrame(samples: FloatArray) { meetingWav?.write(samples) }
     override fun ended() = post { if (current === this) { endedState.value = true; pausedState.value = false } }
     override fun finished() { if (current === this) stop() }
 
@@ -173,8 +185,48 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
             append(asr).append(" → ").append(prefs.byokModel.ifBlank { "LLM" })
             if (prefs.judgeModel.isNotBlank()) append(" · 检查 ").append(prefs.judgeModel)
         }
-        MeetingTranscript.begin(java.time.LocalDateTime.now(), prefs.sourceLang?.zh ?: "自动",
+        val now = java.time.LocalDateTime.now()
+        MeetingTranscript.begin(now, prefs.sourceLang?.zh ?: "自动",
             prefs.targetLang.zh, prefs.scene.label, engine)
+        meetingStore = null; meetingId = null; meetingWav = null; meetingStartedAt = null; meetingLines.clear()
+        if (prefs.saveMeetings) {
+            val store = MeetingStore(File(dataDir, "meetings"))
+            val id = store.newId(now)
+            val wav = if (prefs.saveMeetingAudio) runCatching { WavWriter(store.audioPath(id)) }
+                .onFailure { logWarn("meeting wav: $it", null) }.getOrNull() else null
+            meetingStore = store; meetingId = id; meetingStartedAt = now; meetingEngine = engine; meetingWav = wav
+        }
+    }
+
+    /** Close the recording and save the persistent meeting record (and optional minutes) on stop. */
+    private fun finishMeeting() {
+        val id = meetingId ?: return
+        val store = meetingStore
+        val wav = meetingWav
+        val started = meetingStartedAt
+        val lines = synchronized(meetingLines) { meetingLines.toList() }
+        meetingId = null; meetingStore = null; meetingWav = null; meetingStartedAt = null
+        meetingLines.clear()
+        wav?.close()
+        if (store == null || started == null) return
+        val wavFile = store.audioPath(id)
+        val audio = if (wav != null && wavFile.isFile && wavFile.length() > 44) "$id.wav" else null
+        if (audio == null) wavFile.delete()
+        if (lines.isEmpty() && audio == null) { store.delete(id); return }
+        val duration = maxOf(lines.lastOrNull()?.endMs ?: 0, wav?.durationMs ?: 0)
+        val time = started.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+        val rec = MeetingRecord(
+            id = id, title = "会议记录 " + started.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+            startedAt = time, durationMs = duration,
+            sourceLang = prefs.sourceLang?.zh ?: "自动", targetLang = prefs.targetLang.zh,
+            scene = prefs.scene.label, engine = meetingEngine,
+            lines = lines.map { it.toMeetingLine() }, audioFile = audio, imported = false,
+        )
+        runCatching { store.save(rec) }.onFailure { logWarn("meeting save: $it", null) }
+        if (prefs.autoMinutes && rec.lines.isNotEmpty()) {
+            Thread({ runCatching { generateMinutesForRecord(rec, store) }.onFailure { logWarn("auto minutes: $it", null) } },
+                "jpsub-minutes").start()
+        }
     }
 
     companion object {
@@ -220,6 +272,7 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
             s.prefs.unlisten(s.prefListener)
             s.session.stop()
             MeetingTranscript.end()
+            s.finishMeeting()
         }
     }
 }
