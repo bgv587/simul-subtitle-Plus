@@ -30,7 +30,7 @@ fun transcribeAudio(
             val raw = asr.recognizeTimed(job.samples)
             val sourceText = normalizeText(asr.punctuate(raw.text), cfg.source)
             if (sourceText.isNotBlank()) {
-                val direct = alreadyInTarget(cfg.source, cfg.target, sourceText)
+                val direct = textAlreadyInTarget(cfg.source, cfg.target, sourceText)
                 var targetText = if (direct) sourceText else ""
                 if (!direct && mt != null) {
                     val prompt = byokUser(sourceText, emptyList(), previous.toList().takeLast(cfg.contextSentences))
@@ -67,7 +67,8 @@ fun transcribeAudio(
     return lines
 }
 
-private fun alreadyInTarget(source: Lang?, target: Target, text: String): Boolean {
+/** Shared same-language test used by live captions, file import and re-translation. */
+fun textAlreadyInTarget(source: Lang?, target: Target, text: String): Boolean {
     val lang = target.lang ?: return false
     if (source == lang) return true
     if (!target.alreadyIn(text)) return false

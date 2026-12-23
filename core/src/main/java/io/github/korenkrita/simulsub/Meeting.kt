@@ -33,7 +33,14 @@ data class MeetingRecord(
     val imported: Boolean = false,
     val minutes: String? = null,
     val minutesAt: String? = null,
+    /** post-processing version rebuilt from the saved WAV; the original [lines] is always kept */
+    val recutLines: List<MeetingLine>? = null,
+    val recutAt: String? = null,
+    val recutEngine: String? = null,
 ) {
+    fun linesFor(recut: Boolean): List<MeetingLine> =
+        if (recut && recutLines != null) recutLines else lines
+
     fun toJson(): String = JSONObject().apply {
         put("version", 1)
         put("id", id); put("title", title); put("startedAt", startedAt); put("durationMs", durationMs)
@@ -42,23 +49,32 @@ data class MeetingRecord(
         put("imported", imported)
         put("minutes", minutes ?: JSONObject.NULL)
         put("minutesAt", minutesAt ?: JSONObject.NULL)
-        put("lines", JSONArray().apply {
-            for (l in lines) put(JSONObject().apply {
+        put("recutAt", recutAt ?: JSONObject.NULL)
+        put("recutEngine", recutEngine ?: JSONObject.NULL)
+        fun linesArray(list: List<MeetingLine>) = JSONArray().apply {
+            for (l in list) put(JSONObject().apply {
                 put("id", l.id); put("startMs", l.startMs); put("endMs", l.endMs)
                 put("source", l.source); put("target", l.target)
             })
-        })
+        }
+        put("lines", linesArray(lines))
+        put("recutLines", recutLines?.let { linesArray(it) } ?: JSONObject.NULL)
     }.toString(1)
 
     companion object {
-        fun fromJson(text: String): MeetingRecord? = runCatching {
-            val o = JSONObject(text)
-            val arr = o.optJSONArray("lines") ?: JSONArray()
-            val lines = (0 until arr.length()).mapNotNull { i ->
+        private fun readLines(arr: JSONArray?): List<MeetingLine>? {
+            if (arr == null) return null
+            return (0 until arr.length()).mapNotNull { i ->
                 val l = arr.optJSONObject(i) ?: return@mapNotNull null
                 MeetingLine(l.optLong("id"), l.optLong("startMs"), l.optLong("endMs"),
                     l.optString("source"), l.optString("target"))
             }
+        }
+
+        fun fromJson(text: String): MeetingRecord? = runCatching {
+            val o = JSONObject(text)
+            val lines = readLines(o.optJSONArray("lines")) ?: emptyList()
+            val recut = if (o.isNull("recutLines")) null else readLines(o.optJSONArray("recutLines"))
             MeetingRecord(
                 id = o.getString("id"), title = o.optString("title"), startedAt = o.optString("startedAt"),
                 durationMs = o.optLong("durationMs"), sourceLang = o.optString("sourceLang"),
@@ -68,6 +84,9 @@ data class MeetingRecord(
                 imported = o.optBoolean("imported"),
                 minutes = o.optString("minutes").takeIf { it.isNotEmpty() && !o.isNull("minutes") },
                 minutesAt = o.optString("minutesAt").takeIf { it.isNotEmpty() && !o.isNull("minutesAt") },
+                recutLines = recut,
+                recutAt = o.optString("recutAt").takeIf { it.isNotEmpty() && !o.isNull("recutAt") },
+                recutEngine = o.optString("recutEngine").takeIf { it.isNotEmpty() && !o.isNull("recutEngine") },
             )
         }.getOrNull()
     }

@@ -166,6 +166,8 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     var saveMeetingAudio: Boolean get() = bool("saveMeetingAudio", true); set(v) = put("saveMeetingAudio" to v)
     /** Generate minutes with the LLM as soon as a saved meeting ends. */
     var autoMinutes: Boolean get() = bool("autoMinutes", false); set(v) = put("autoMinutes" to v)
+    /** After drafting minutes, ask the LLM a second time to verify each claim against the transcript. */
+    var verifyMinutes: Boolean get() = bool("verifyMinutes", true); set(v) = put("verifyMinutes" to v)
     override var contextOn: Boolean get() = bool("contextOn", true); set(v) = put("contextOn" to v)
     override var contextSentences: Int
         get() = int("contextSentences", Pipeline.PREVIOUS_SENTENCES).coerceIn(1, Pipeline.MAX_PREVIOUS_SENTENCES)

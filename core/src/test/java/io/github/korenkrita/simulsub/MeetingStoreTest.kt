@@ -36,6 +36,27 @@ class MeetingStoreTest {
     }
 
     @Test
+    fun recutLinesSurviveJsonAndSwitchBetweenOriginalAndRecut() {
+        val store = MeetingStore(tempDir())
+        val original = listOf(MeetingLine(1, 0, 1_000, "你好", "你好"))
+        val recut = listOf(MeetingLine(1, 0, 800, "你", "你"), MeetingLine(2, 800, 1_000, "好", "好"))
+        val rec = MeetingRecord(
+            id = store.newId(), title = "精切", startedAt = "2026-12-23 10:00:00", durationMs = 1_000,
+            sourceLang = "中文", targetLang = "中文", scene = "通用", engine = "SenseVoice",
+            lines = original, recutLines = recut, recutAt = "2026-12-23 11:00:00", recutEngine = "导入 · SenseVoice",
+        )
+        store.save(rec)
+        val loaded = store.load(rec.id)!!
+        assertEquals(original, loaded.linesFor(false))
+        assertEquals(recut, loaded.linesFor(true))
+        assertEquals(rec, loaded)
+        // records written before recut existed still load as original-only
+        val old = MeetingRecord.fromJson("""{"id":"old","title":"t","startedAt":"","durationMs":0,"sourceLang":"","targetLang":"","scene":"","engine":"","lines":[]}""")!!
+        assertNull(old.recutLines)
+        assertEquals(old.lines, old.linesFor(true))
+    }
+
+    @Test
     fun wavWriterAndReaderRoundTripSixteenBitMono() {
         val f = File(tempDir(), "a.wav")
         val samples = floatArrayOf(0f, 0.5f, -0.5f, 0.25f, -0.25f)
