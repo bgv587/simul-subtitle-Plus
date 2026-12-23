@@ -1,0 +1,17 @@
+Third-party components used by the optional diarization / Whisper features
+====================================================================
+
+The optional features download these components at the user's request into the
+app data directory; they are not part of the default installer.
+
+- diarization-js 0.1.0 (Apache-2.0) - pipelined ONNX port of pyannote community-1
+- onnxruntime-node 1.31.1 / onnxruntime-common (MIT)
+- Node.js 24 (MIT)
+- pyannote/segmentation-3.0 (MIT), WeSpeaker ResNet34 embedding and
+  pyannote community-1 PLDA/VBx parameters (see upstream model cards/licenses)
+- whisper.cpp binary build (MIT) and ggml-large-v3-turbo-q5_0 model
+  (see whisper.cpp / OpenAI Whisper model licenses)
+
+The diarization pipeline script (pipeline.mjs) and fast AHC (fast-ahc.mjs) are
+adapted from dsh-meeting (MIT) / diarization-js (Apache-2.0); WAV reading
+(wav.mjs) is adapted from dsh-meeting (MIT).

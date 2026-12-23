@@ -10,5 +10,5 @@
 | [jev.md](jev.md) | 两个彼此独立的可选开关：TypeSafe Jev 智能断句、译文检查（走免 key 的 Jev 或自己的 LLM），含实测请求频率与费用估算 |
 | [privacy.md](privacy.md) | 本地留存与网络发送的数据边界、Android / Windows 两端的权限用途与密钥加密方式 |
 | [logs.md](logs.md) | JSONL 会话使用记录格式、Android `logcat` 各阶段延迟指标 |
-| [meetings.md](meetings.md) | 持久化会议记录、WAV 录音、导入录音（WAV/ffmpeg）与带引用校验的结构化纪要 |
+| [meetings.md](meetings.md) | 持久化会议记录、WAV 录音、导入录音、精切/重翻译、可选模型下载、说话人分离与声纹、Whisper 精修和带引用校验的结构化纪要 |
 | [build.md](build.md) | 编译环境、内置模型校验、两端打包与正式版发布流程 |

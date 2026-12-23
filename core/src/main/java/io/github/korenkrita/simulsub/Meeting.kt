@@ -14,6 +14,10 @@ data class MeetingLine(
     val endMs: Long,
     val source: String,
     val target: String,
+    /** 1-based speaker number from diarization; null = not labelled / ambiguous. */
+    val speaker: Int? = null,
+    /** optional Whisper refined source text for this line (original [source] is kept). */
+    val refined: String? = null,
 )
 
 /** A saved meeting (live caption session or an imported audio file) and its minutes, if generated. */
@@ -37,9 +41,18 @@ data class MeetingRecord(
     val recutLines: List<MeetingLine>? = null,
     val recutAt: String? = null,
     val recutEngine: String? = null,
+    /** user names keyed by speaker number ("1", "2", ...), shared by lines in the active version. */
+    val speakerNames: Map<String, String> = emptyMap(),
+    val diarizedAt: String? = null,
+    val diarizeEngine: String? = null,
+    val refineAt: String? = null,
+    val refineEngine: String? = null,
 ) {
     fun linesFor(recut: Boolean): List<MeetingLine> =
         if (recut && recutLines != null) recutLines else lines
+
+    fun speakerLabel(speaker: Int): String =
+        speakerNames[speaker.toString()]?.takeIf { it.isNotBlank() } ?: "说话人$speaker"
 
     fun toJson(): String = JSONObject().apply {
         put("version", 1)
@@ -51,10 +64,17 @@ data class MeetingRecord(
         put("minutesAt", minutesAt ?: JSONObject.NULL)
         put("recutAt", recutAt ?: JSONObject.NULL)
         put("recutEngine", recutEngine ?: JSONObject.NULL)
+        put("diarizedAt", diarizedAt ?: JSONObject.NULL)
+        put("diarizeEngine", diarizeEngine ?: JSONObject.NULL)
+        put("refineAt", refineAt ?: JSONObject.NULL)
+        put("refineEngine", refineEngine ?: JSONObject.NULL)
+        put("speakerNames", JSONObject().apply { for ((k, v) in speakerNames) put(k, v) })
         fun linesArray(list: List<MeetingLine>) = JSONArray().apply {
             for (l in list) put(JSONObject().apply {
                 put("id", l.id); put("startMs", l.startMs); put("endMs", l.endMs)
                 put("source", l.source); put("target", l.target)
+                put("speaker", l.speaker ?: JSONObject.NULL)
+                put("refined", l.refined ?: JSONObject.NULL)
             })
         }
         put("lines", linesArray(lines))
@@ -67,7 +87,9 @@ data class MeetingRecord(
             return (0 until arr.length()).mapNotNull { i ->
                 val l = arr.optJSONObject(i) ?: return@mapNotNull null
                 MeetingLine(l.optLong("id"), l.optLong("startMs"), l.optLong("endMs"),
-                    l.optString("source"), l.optString("target"))
+                    l.optString("source"), l.optString("target"),
+                    speaker = if (l.has("speaker") && !l.isNull("speaker")) l.optInt("speaker") else null,
+                    refined = l.optString("refined").takeIf { it.isNotEmpty() && !l.isNull("refined") })
             }
         }
 
@@ -87,6 +109,17 @@ data class MeetingRecord(
                 recutLines = recut,
                 recutAt = o.optString("recutAt").takeIf { it.isNotEmpty() && !o.isNull("recutAt") },
                 recutEngine = o.optString("recutEngine").takeIf { it.isNotEmpty() && !o.isNull("recutEngine") },
+                speakerNames = buildMap {
+                    val names = o.optJSONObject("speakerNames") ?: JSONObject()
+                    for (k in names.keys()) {
+                        val v = names.optString(k).trim()
+                        if (v.isNotEmpty()) put(k, v)
+                    }
+                },
+                diarizedAt = o.optString("diarizedAt").takeIf { it.isNotEmpty() && !o.isNull("diarizedAt") },
+                diarizeEngine = o.optString("diarizeEngine").takeIf { it.isNotEmpty() && !o.isNull("diarizeEngine") },
+                refineAt = o.optString("refineAt").takeIf { it.isNotEmpty() && !o.isNull("refineAt") },
+                refineEngine = o.optString("refineEngine").takeIf { it.isNotEmpty() && !o.isNull("refineEngine") },
             )
         }.getOrNull()
     }

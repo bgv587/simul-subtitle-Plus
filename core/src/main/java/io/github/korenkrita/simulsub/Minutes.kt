@@ -35,9 +35,10 @@ fun minutesSystem(target: Target): String = buildString {
 /** Transcript lines with stable citation ids (`s0001`) for the minutes prompt. */
 fun minutesTranscript(record: MeetingRecord): String = buildString {
     for (l in record.lines) {
-        val text = l.target.ifBlank { l.source }.trim()
+        val text = l.target.ifBlank { l.refined ?: l.source }.trim()
         if (text.isEmpty()) continue
         append('[').append(citationId(l.id)).append(' ').append(TranscriptExport.clock(l.startMs)).append("] ")
+        l.speaker?.let { append(record.speakerLabel(it)).append(": ") }
         append(text.replace('\n', ' ')).append('\n')
     }
 }
@@ -211,10 +212,11 @@ private fun renderMinutesObj(record: MeetingRecord, o: JSONObject, verdicts: Map
     section("待确认问题", "openQuestions")
     md.append("## 转写\n\n")
     for (l in record.lines) {
-        val text = l.target.ifBlank { l.source }.trim()
+        val text = l.target.ifBlank { l.refined ?: l.source }.trim()
         if (text.isEmpty()) continue
         md.append("- [").append(citationId(l.id)).append(' ').append(TranscriptExport.clock(l.startMs)).append("] ")
-            .append(text.replace('\n', ' ')).append('\n')
+        l.speaker?.let { md.append(record.speakerLabel(it)).append(": ") }
+        md.append(text.replace('\n', ' ')).append('\n')
     }
     return md.toString().trimEnd() + "\n"
 }

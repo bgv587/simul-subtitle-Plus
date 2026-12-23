@@ -55,9 +55,12 @@
 | `ServiceStatus.kt` | 运行时状态与错误提示定义 |
 | `SetupOrder.kt` | 首次启动与配置引导顺序判定 |
 | `CaptionColors.kt` | 自定义字幕配色的共用规则：HEX 解析与回显、草稿色与统计色按译文色推导、深色字不描阴影 |
-| `Meeting.kt` | 持久化会议记录模型与 `MeetingStore`（每场 `<id>.json` + 可选 `<id>.wav`，历史列表/加载/删除）；可选 `recutLines` 保存精切版转写并供原版/精切切换 |
+| `Meeting.kt` | 持久化会议记录模型与 `MeetingStore`（每场 `<id>.json` + 可选 `<id>.wav`，历史列表/加载/删除）；可选 `recutLines` 保存精切版转写，`speaker/refined` 保存说话人与 Whisper 精修结果 |
 | `Wav.kt` | 16 kHz 单声道 WAV 流式写入、PCM 8/16/24/32-bit 与 float 读取、混单声道/重采样、非 WAV 的 ffmpeg 解码入口 |
 | `AudioTranscribe.kt` | 离线转写：复用 Segmenter/VAD/ASR/标点/归一化/同语种直出/逐句翻译；用于导入录音和从已存 WAV 重新转写（精切） |
+| `Diarization.kt` | 说话人时间线对齐规则：严格多数归属、置信度阈值、按首次出现编号 |
+| `Refine.kt` | Whisper 精修结果挂接：幻觉过滤、CJK 归一化、长度比例保护 |
+| `Voiceprints.kt` | 本机声纹档案模型、256 维向量归一化/加权质心/余弦阈值+边际匹配、JSON 持久化 |
 | `Minutes.kt` | 结构化纪要提示词、JSON 解析、证据 `id + quote` 确定性校验、可选的第二遍 LLM 复核、Markdown 渲染与 BYOK 生成调用 |
 
 ### 2. Android 客户端（`app/src/main/java/io/github/korenkrita/simulsub/`）
@@ -80,8 +83,12 @@
 | `tools/win-capture/sysaudio.cpp` | Windows 原生采集程序 `sysaudio.exe`：`--list` 列出有音频会话的应用，`--pid` 用进程回环抓一个应用树，默认抓默认播放设备并跟随设备切换；输出格式同上 |
 | `Session.kt` | 对应 Android 的 `CaptionService`：管理 `sysaudio` 子进程、从应用资源目录 `models/` 加载识别模型、驱动流水线并支持运行中热更新设置 |
 | `Engines.kt` | `sherpa-onnx` 的桌面端 JNI 封装 |
+| `MeetingDesktop.kt` | 会议导入、精切重转写、重翻译、纪要生成与验收入口 |
+| `OptionalModels.kt` | 可选组件按需下载/校验/解压（Node + onnxruntime-node + pyannote/WeSpeaker 模型；whisper.cpp + large-v3-turbo） |
+| `DiarizationDesktop.kt` | 调用 Node 分离/声纹 worker、执行对齐、自动匹配与登记本机声纹 |
+| `WhisperRefine.kt` | 按语言分段调用 whisper-cli 并把结果挂到字幕行 |
 | `Overlay.kt` | 透明、置顶、可跨屏拖动与缩放的悬浮字幕窗口及工具栏；整块/每行/无背景、文字描边、译文缩放与对齐 |
-| `App.kt` / `Ui.kt` | 主窗口（首页与设置）、菜单栏 / 系统托盘图标、版本更新检查 |
+| `App.kt` / `Ui.kt` | 主窗口（首页与设置）、「记录」页会议/可选模型/声纹界面、菜单栏 / 系统托盘图标、版本更新检查 |
 | `Prefs.kt` | 桌面端设置持久化；API Key 经 DPAPI 加密存入 `keys.json` |
 | `Main.kt` | 平台差异适配（`isWindows`）、系统代理与直连回退路由、Windows Skiko 软件渲染与系统证书库加载 |
 

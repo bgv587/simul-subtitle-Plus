@@ -59,6 +59,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import javax.swing.JFileChooser
+import javax.swing.JOptionPane
 import javax.swing.filechooser.FileNameExtensionFilter
 
 private val prefs get() = Prefs.prefs
@@ -1004,6 +1005,7 @@ private fun PageTab() {
 
 // ---- 记录 --------------------------------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MeetingsSection() {
     val store = remember { meetingStore() }
@@ -1013,12 +1015,28 @@ private fun MeetingsSection() {
     var err by remember { mutableStateOf<String?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
+    var workPct by remember { mutableStateOf<Int?>(null) }
+    var workStage by remember { mutableStateOf("") }
+    val vpStore = remember { voiceprintStore() }
     LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
     val meetings = remember(tick) { store.list() }
     val rec = selected?.let { id -> meetings.firstOrNull { it.id == id } } ?: meetings.firstOrNull()
     var recut by remember(rec?.id) { mutableStateOf(false) }
     val hasRecut = rec?.recutLines != null
     val activeLines = rec?.linesFor(recut && hasRecut) ?: emptyList()
+    val diarReady = remember(tick) { OptionalModels.diarizationInstalled() }
+    val whisperReady = remember(tick) { OptionalModels.whisperInstalled() }
+    val stageLabel: (String) -> String = { s ->
+        when (s) {
+            "segmentation" -> "分析录音"
+            "features" -> "准备声纹特征"
+            "embedding" -> "提取声纹"
+            "clustering" -> "聚类说话人"
+            "reconstruction" -> "整理发言片段"
+            "done" -> "完成"
+            else -> s
+        }
+    }
 
     Group("会议记录（录音、转写、纪要）") {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1043,7 +1061,9 @@ private fun MeetingsSection() {
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Text(if (busy != null) busy!! else "共 ${meetings.size} 条会议", fontSize = 13.sp, color = C.text2)
+            Text(if (busy != null) busy + (workPct?.let { " ${it / 10}%" } ?: "") +
+                (if (workStage.isNotEmpty() && workPct != null) " · $workStage" else "") else "共 ${meetings.size} 条会议",
+                fontSize = 13.sp, color = C.text2)
             Grow()
             TextBtn("刷新") { tick++ }
         }
@@ -1072,6 +1092,8 @@ private fun MeetingsSection() {
                         Text("${m.startedAt} · ${TranscriptExport.duration(m.durationMs)} · ${m.lines.size} 句" +
                             (if (m.audioFile != null) " · 有录音" else "") +
                             (if (m.recutLines != null) " · 有精切" else "") +
+                            (if (m.diarizedAt != null) " · 有说话人" else "") +
+                            (if (m.refineAt != null) " · 有精修" else "") +
                             (if (m.minutes != null) " · 有纪要" else "") +
                             (if (m.imported) " · 导入" else ""), fontSize = 12.sp, color = C.muted)
                     }
@@ -1092,7 +1114,9 @@ private fun MeetingsSection() {
                 Column(Modifier.weight(1f)) {
                     Text(rec.title, fontSize = 16.sp, color = C.text, fontWeight = FontWeight.SemiBold)
                     Text("${rec.startedAt} · ${TranscriptExport.duration(rec.durationMs)} · ${rec.sourceLang} → ${rec.targetLang} · ${rec.engine}" +
-                        (rec.recutAt?.let { " · 精切 $it" } ?: ""),
+                        (rec.recutAt?.let { " · 精切 $it" } ?: "") +
+                        (rec.diarizedAt?.let { " · 说话人 $it" } ?: "") +
+                        (rec.refineAt?.let { " · 精修 $it" } ?: ""),
                         fontSize = 12.sp, color = C.muted)
                 }
                 if (rec.audioFile != null) TextBtn("播放录音") {
@@ -1102,9 +1126,9 @@ private fun MeetingsSection() {
                 }
                 TextBtn("导出转写…") {
                     val format = prefs.exportFormat
-                    val meta = TranscriptMeta(rec.title, rec.startedAt, maxOf(rec.durationMs, rec.lines.lastOrNull()?.endMs ?: 0),
+                    val meta = TranscriptMeta(rec.title, rec.startedAt, maxOf(rec.durationMs, activeLines.lastOrNull()?.endMs ?: 0),
                         rec.sourceLang, rec.targetLang, rec.scene, rec.engine)
-                    val lines = activeLines.map { TranscriptLine(it.id, it.startMs, it.endMs, it.source, it.target) }
+                    val lines = activeLines.map { TranscriptLine(it.id, it.startMs, it.endMs, it.refined ?: it.source, it.target) }
                     val body = TranscriptExport.format(format, meta, lines, TranscriptOptions(
                         includeSource = prefs.exportSource, includeTimestamps = prefs.exportTimestamps, includeMeta = prefs.exportMeta))
                     val chooser = JFileChooser().apply {
@@ -1163,7 +1187,7 @@ private fun MeetingsSection() {
                 }
                 TextBtn("重新翻译", enabled = busy == null && activeLines.isNotEmpty()) {
                     val useRecut = recut && hasRecut
-                    busy = "正在重新翻译…"; err = null; msg = null
+                    busy = "正在重新翻译…"; err = null; msg = null; workPct = null
                     Thread({
                         runCatching { retranslateMeeting(rec, store, prefs, useRecut = useRecut) }
                             .onSuccess { r ->
@@ -1177,6 +1201,41 @@ private fun MeetingsSection() {
                             } }
                     }, "jpsub-retranslate").start()
                 }
+                TextBtn("区分说话人", enabled = busy == null && rec.audioFile != null && diarReady && activeLines.isNotEmpty()) {
+                    val useRecut = recut && hasRecut
+                    busy = "正在分离说话人…"; err = null; msg = null; workPct = 0; workStage = "分析录音"
+                    Thread({
+                        runCatching {
+                            diarizeMeeting(rec, store, useRecut, vpStore) { p, stage ->
+                                java.awt.EventQueue.invokeLater { workPct = p; workStage = stageLabel(stage) }
+                            }
+                        }
+                            .onSuccess { r -> java.awt.EventQueue.invokeLater {
+                                busy = null; workPct = null; workStage = ""; tick++
+                                val labelled = r.linesFor(useRecut).count { it.speaker != null }
+                                msg = "说话人分离完成：$labelled 句有标签，${r.speakerNames.size} 位已命名"
+                            } }
+                            .onFailure { e -> java.awt.EventQueue.invokeLater {
+                                busy = null; workPct = null; err = "说话人分离失败：${e.message ?: e.javaClass.simpleName}"
+                            } }
+                    }, "jpsub-diarize").start()
+                }
+                TextBtn("Whisper 精修", enabled = busy == null && rec.audioFile != null && whisperReady && activeLines.isNotEmpty()) {
+                    val useRecut = recut && hasRecut
+                    busy = "正在 Whisper 精修…"; err = null; msg = null; workPct = 0; workStage = ""
+                    Thread({
+                        runCatching { refineMeetingWithWhisper(rec, store, useRecut) { p ->
+                            java.awt.EventQueue.invokeLater { workPct = p }
+                        } }
+                            .onSuccess { (r, changed) -> java.awt.EventQueue.invokeLater {
+                                busy = null; workPct = null; tick++
+                                msg = "Whisper 精修完成：$changed 句有改进（${r.refineEngine}）"
+                            } }
+                            .onFailure { e -> java.awt.EventQueue.invokeLater {
+                                busy = null; workPct = null; err = "Whisper 精修失败：${e.message ?: e.javaClass.simpleName}"
+                            } }
+                    }, "jpsub-whisper").start()
+                }
             }
             if (hasRecut) {
                 Seg(listOf(false to "原版（${rec.lines.size} 句）", true to "精切（${rec.recutLines?.size ?: 0} 句）"),
@@ -1185,12 +1244,55 @@ private fun MeetingsSection() {
             if (rec.recutEngine != null) {
                 Hint("精切版：${rec.recutEngine} · ${rec.recutAt ?: ""}", C.muted)
             }
+            if (rec.audioFile != null) {
+                val missing = buildList {
+                    if (!diarReady) add("说话人分离 + 声纹")
+                    if (!whisperReady) add("Whisper 精修")
+                }
+                if (missing.isNotEmpty()) Hint("未安装：${missing.joinToString("、")}。在下方「可选模型」里按需下载。", C.muted)
+            }
+            val speakers = activeLines.mapNotNull { it.speaker }.distinct().sorted()
+            if (speakers.isNotEmpty()) {
+                Text("说话人（点名字可改名；存声纹后下次自动匹配）", fontSize = 12.sp, color = C.muted,
+                    modifier = Modifier.padding(top = 4.dp))
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (sp in speakers) {
+                        TextBtn(rec.speakerLabel(sp)) {
+                            val input = JOptionPane.showInputDialog(null, "给说话人 $sp 取个名字（留空恢复默认）", rec.speakerLabel(sp))
+                                ?: return@TextBtn
+                            runCatching { renameSpeaker(rec, store, sp, input) }
+                                .onSuccess { r -> tick++; msg = "已改名为：${r.speakerLabel(sp)}" }
+                                .onFailure { e -> err = "改名失败：${e.message ?: e.javaClass.simpleName}" }
+                        }
+                        TextBtn("存声纹", enabled = busy == null && rec.audioFile != null) {
+                            val name = rec.speakerLabel(sp)
+                            val useRecut = recut && hasRecut
+                            busy = "正在登记声纹…"; err = null; msg = null; workPct = null
+                            Thread({
+                                runCatching { enrollSpeakerVoiceprint(rec, store, vpStore, sp, name, useRecut) }
+                                    .onSuccess { p -> java.awt.EventQueue.invokeLater {
+                                        busy = null; tick++
+                                        msg = "已保存声纹：${p.name}（${p.templates.size} 条模板）"
+                                    } }
+                                    .onFailure { e -> java.awt.EventQueue.invokeLater {
+                                        busy = null; err = "登记声纹失败：${e.message ?: e.javaClass.simpleName}"
+                                    } }
+                            }, "jpsub-voiceprint").start()
+                        }
+                    }
+                }
+                Hint("${speakers.size} 位说话人 · ${rec.diarizeEngine ?: ""} · 已标签 ${activeLines.count { it.speaker != null }}/${activeLines.size} 句", C.muted)
+            }
             if (activeLines.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
                     for (l in activeLines) {
-                        val text = l.target.ifBlank { l.source }
-                        Text("[${TranscriptExport.clock(l.startMs)}] ${text.replace('\n', ' ')}", fontSize = 13.sp,
+                        val speakerPrefix = l.speaker?.let { "[${rec.speakerLabel(it)}] " } ?: ""
+                        val text = l.target.ifBlank { l.refined ?: l.source }
+                        Text("[${TranscriptExport.clock(l.startMs)}] $speakerPrefix${text.replace('\n', ' ')}", fontSize = 13.sp,
                             color = C.text2, lineHeight = 18.sp)
+                        val refined = l.refined
+                        if (refined != null && refined != l.source)
+                            Text("    Whisper：${refined.replace('\n', ' ')}", fontSize = 11.sp, color = C.ok, lineHeight = 15.sp)
                         if (l.target.isNotBlank() && l.source.isNotBlank() && l.source != l.target)
                             Text("    ${l.source.replace('\n', ' ')}", fontSize = 11.sp, color = C.muted, lineHeight = 15.sp)
                     }
@@ -1207,11 +1309,122 @@ private fun MeetingsSection() {
 }
 
 @Composable
+private fun OptionalModelsSection() {
+    var busy by remember { mutableStateOf<String?>(null) }
+    var label by remember { mutableStateOf("") }
+    var pct by remember { mutableStateOf<Int?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val diarReady = remember(tick) { OptionalModels.diarizationInstalled() }
+    val whisperReady = remember(tick) { OptionalModels.whisperInstalled() }
+    Group("可选模型（按需下载，不随安装包）") {
+        Hint("说话人分离/声纹和 Whisper 精修需要再下载运行库与模型，下载到本机数据目录；默认安装包不包含它们，因此 zip 不会变大。", C.muted)
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("说话人分离 + 声纹", fontSize = 15.sp, color = C.text, fontWeight = FontWeight.Medium)
+                Text(
+                    if (diarReady) "已安装：${OptionalModels.diarRoot.path}"
+                    else "约 180 MB · Node + ONNX Runtime + pyannote community-1 + WeSpeaker ResNet34",
+                    fontSize = 12.sp, color = C.muted,
+                )
+            }
+            if (diarReady) Text("已安装", color = C.ok, fontSize = 13.sp)
+            else Btn("下载", enabled = busy == null) {
+                busy = "正在下载说话人分离组件"; label = ""; pct = null; err = null; msg = null
+                Thread({
+                    runCatching {
+                        OptionalModels.installDiarization { l, received, total ->
+                            val p = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else null
+                            java.awt.EventQueue.invokeLater { label = l; pct = p }
+                        }
+                    }.onSuccess { java.awt.EventQueue.invokeLater {
+                        busy = null; label = ""; pct = null; tick++; msg = "说话人分离 + 声纹组件已安装"
+                    } }.onFailure { e -> java.awt.EventQueue.invokeLater {
+                        busy = null; pct = null; err = "说话人分离组件下载失败：${e.message ?: e.javaClass.simpleName}"
+                    } }
+                }, "jpsub-download-diar").start()
+            }
+        }
+        Divider()
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Whisper 精修", fontSize = 15.sp, color = C.text, fontWeight = FontWeight.Medium)
+                Text(
+                    if (whisperReady) "已安装：${OptionalModels.whisperExe.path} + ${OptionalModels.WHISPER_MODEL_NAME}"
+                    else "约 600 MB · whisper.cpp 侧车 + ggml-large-v3-turbo-q5_0",
+                    fontSize = 12.sp, color = C.muted,
+                )
+            }
+            if (whisperReady) Text("已安装", color = C.ok, fontSize = 13.sp)
+            else Btn("下载", enabled = busy == null) {
+                busy = "正在下载 Whisper 精修组件"; label = ""; pct = null; err = null; msg = null
+                Thread({
+                    runCatching {
+                        OptionalModels.installWhisper { l, received, total ->
+                            val p = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else null
+                            java.awt.EventQueue.invokeLater { label = l; pct = p }
+                        }
+                    }.onSuccess { java.awt.EventQueue.invokeLater {
+                        busy = null; label = ""; pct = null; tick++; msg = "Whisper 精修组件已安装"
+                    } }.onFailure { e -> java.awt.EventQueue.invokeLater {
+                        busy = null; pct = null; err = "Whisper 组件下载失败：${e.message ?: e.javaClass.simpleName}"
+                    } }
+                }, "jpsub-download-whisper").start()
+            }
+        }
+        if (busy != null) Hint("$busy${if (label.isNotEmpty()) " · $label" else ""}${pct?.let { " · $it%" } ?: ""}", C.muted)
+        err?.let { Hint(it, C.err) }
+        msg?.let { Hint(it, C.ok) }
+    }
+}
+
+@Composable
+private fun VoiceprintsSection() {
+    val store = remember { voiceprintStore() }
+    var tick by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var confirmAll by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
+    val profiles = remember(tick) { store.list() }
+    Group("本机声纹") {
+        if (profiles.isEmpty()) {
+            Hint("还没有声纹档案。在会议记录里「区分说话人」后，点说话人旁边的「存声纹」即可登记；声纹只保存在本机，不上传。", C.muted)
+            return@Group
+        }
+        Hint("共 ${profiles.size} 个声纹档案，保存在本机（${store.file.path}），不会上传。", C.muted)
+        for (p in profiles) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${p.name} · ${p.templates.size} 条模板", fontSize = 13.sp, color = C.text2, modifier = Modifier.weight(1f))
+                if (confirm == p.id) {
+                    TextBtn("取消") { confirm = null }
+                    TextBtn("确认删除", danger = true) {
+                        store.remove(p.id); confirm = null; tick++; msg = "已删除声纹：${p.name}"
+                    }
+                } else TextBtn("删除", danger = true) { confirm = p.id }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            msg?.let { Text(it, fontSize = 12.sp, color = C.ok, modifier = Modifier.weight(1f)) }
+            if (confirmAll) {
+                TextBtn("取消") { confirmAll = false }
+                TextBtn("确认清空", danger = true) {
+                    store.clear(); confirmAll = false; tick++; msg = "已清空全部声纹"
+                }
+            } else TextBtn("清空全部声纹", danger = true) { confirmAll = true }
+        }
+    }
+}
+
+@Composable
 private fun LogsTab() {
     var tick by remember { mutableIntStateOf(0) } // relists after a change, and every few seconds (a session may end)
     LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
     tick.let { }
     MeetingsSection()
+    OptionalModelsSection()
+    VoiceprintsSection()
     Group("导出会议记录") {
         val paused by CaptionService.pausedState
         val sessions = MeetingTranscript.sessions()

@@ -57,6 +57,31 @@ class MeetingStoreTest {
     }
 
     @Test
+    fun speakersAndRefinementSurviveJsonRoundTrip() {
+        val store = MeetingStore(tempDir())
+        val rec = MeetingRecord(
+            id = store.newId(), title = "说话人", startedAt = "2026-12-23 10:00:00", durationMs = 2_000,
+            sourceLang = "中文", targetLang = "英语", scene = "通用", engine = "SenseVoice",
+            lines = listOf(
+                MeetingLine(1, 0, 2_000, "你好", "Hello", speaker = 2, refined = "你好。"),
+                MeetingLine(2, 2_000, 4_000, "再见", "", speaker = null, refined = null),
+            ),
+            speakerNames = mapOf("2" to "张三"),
+            diarizedAt = "2026-12-23 11:00:00", diarizeEngine = "pyannote-community-1",
+            refineAt = "2026-12-23 11:05:00", refineEngine = "Whisper large-v3-turbo",
+        )
+        store.save(rec)
+        val loaded = store.load(rec.id)!!
+        assertEquals(rec, loaded)
+        assertEquals("张三", loaded.speakerLabel(2))
+        assertEquals("说话人1", loaded.speakerLabel(1))
+        assertEquals(2, loaded.lines[0].speaker)
+        assertEquals("你好。", loaded.lines[0].refined)
+        assertNull(loaded.lines[1].speaker)
+        assertNull(loaded.lines[1].refined)
+    }
+
+    @Test
     fun wavWriterAndReaderRoundTripSixteenBitMono() {
         val f = File(tempDir(), "a.wav")
         val samples = floatArrayOf(0f, 0.5f, -0.5f, 0.25f, -0.25f)
