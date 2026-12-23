@@ -10,10 +10,50 @@ import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Where the app keeps its settings and logs: %APPDATA%\SimulSub on Windows (or -Dsimulsub.data).
+ * Where the app keeps its settings, keys, logs and meeting records: a `data` folder next to the portable app
+ * (repo root in a dev run, or -Dsimulsub.data). Existing `%APPDATA%\SimulSub` data is moved over once on upgrade,
+ * so the app no longer writes user files to the C: drive by default.
  */
-val dataDir: File = File(System.getProperty("simulsub.data")
-    ?: "${System.getenv("APPDATA") ?: System.getProperty("user.home")}\\SimulSub").also { it.mkdirs() }
+private fun moveLegacyData(legacy: File, target: File) {
+    if (!legacy.isDirectory || legacy.canonicalPath == target.canonicalPath) return
+    target.mkdirs()
+    for (src in legacy.listFiles().orEmpty()) {
+        val dst = File(target, src.name)
+        if (dst.exists()) continue
+        try {
+            Files.move(src.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: Throwable) {
+            try {
+                if (src.isDirectory) src.copyRecursively(dst, overwrite = false)
+                else { dst.parentFile?.mkdirs(); src.copyTo(dst, overwrite = false) }
+                src.deleteRecursively()
+            } catch (_: Throwable) { }
+        }
+    }
+    runCatching { if (legacy.listFiles().orEmpty().isEmpty()) legacy.delete() }
+}
+
+private fun defaultDataDir(): File {
+    val legacy = File("${System.getenv("APPDATA") ?: System.getProperty("user.home")}\\SimulSub")
+    val resources = System.getProperty("compose.application.resources.dir")
+    val repo = System.getProperty("simulsub.root")
+    val base = when {
+        !resources.isNullOrBlank() -> File(resources).let { it.parentFile?.parentFile ?: it }
+        !repo.isNullOrBlank() -> File(repo)
+        else -> return legacy
+    }
+    val dir = File(base, "data")
+    try {
+        dir.mkdirs()
+        if (!dir.isDirectory || !dir.canWrite()) return legacy
+    } catch (_: Throwable) { return legacy }
+    if (dir.listFiles().orEmpty().isEmpty() && legacy.isDirectory) moveLegacyData(legacy, dir)
+    dir.mkdirs()
+    return dir
+}
+
+val dataDir: File = System.getProperty("simulsub.data")?.takeIf { it.isNotBlank() }?.let { File(it) }
+    ?: defaultDataDir().also { it.mkdirs() }
 
 /**
  * The phone's settings with the same names and defaults, kept in settings.json; keys (Jev, BYOK) go to keys.json,

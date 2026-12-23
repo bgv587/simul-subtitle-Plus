@@ -80,7 +80,7 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 
 - **软件渲染（`SOFTWARE`）**：Windows 默认使用 Skiko 的 `SOFTWARE` 渲染后端——实测 Direct3D 渲染透明置顶字幕窗会出现拖动后工具栏被裁剪、放大后字幕消失、关闭窗口时主进程卡死等问题，而 OpenGL 会导致工具栏底部发黑（仍可通过环境变量 `SKIKO_RENDER_API` 手动覆盖）。
 - **系统根证书库**：信任 Windows 系统证书库（`Windows-ROOT`），与桌面浏览器行为一致。
-- **数据与密钥存储**：配置保存在 `%APPDATA%\SimulSub\`；API Key 通过 Windows DPAPI（`jna-platform` 的 `Crypt32Util`）加密后存入 `keys.json`。
+- **数据与密钥存储**：配置保存在便携程序目录旁的 `data\`（源码运行/测试可用 `-Dsimulsub.data` 指定；首次启动会把旧版 `%APPDATA%\SimulSub` 数据移过来）；API Key 通过 Windows DPAPI（`jna-platform` 的 `Crypt32Util`）加密后存入 `keys.json`。
 - **托盘图标配色**：根据注册表 `SystemUsesLightTheme` 自动切换黑/白托盘图标。
 - **双端共用的代理回退策略**：默认启用系统代理（`java.net.useSystemProxies`），并在代理路由末尾追加一条直连路由；OkHttp 仅在请求尚未发出（TCP 连接或 TLS 握手失败）时自动回退直连，单次流式请求体发出后不会重发。
 

@@ -9,7 +9,7 @@
 | 平台 | 日志目录路径 | 文件命名格式 |
 |---|---|---|
 | **Android** | `Android/data/io.github.korenkrita.simulsub/files/logs/` | `session-YYYYMMDD-HHMMSS.jsonl` |
-| **Windows** | `%APPDATA%\SimulSub\logs\` | `session-YYYYMMDD-HHMMSS.jsonl` |
+| **Windows** | `data\logs\`（便携程序目录旁；旧版 `%APPDATA%\SimulSub\logs` 启动时迁移） | `session-YYYYMMDD-HHMMSS.jsonl` |
 
 ### 写入与安全机制
 

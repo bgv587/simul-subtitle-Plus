@@ -1646,7 +1646,7 @@ private fun UpdateBox(r: Release) {
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn("打开下载页", primary = true) { open("$REPO/releases/tag/plus-latest") }
         }
-        Hint("下载页里文件名带版本号的「Windows-SimulSub-Plus…-x64.zip」是 Windows 版。先退出本程序，解压后用新的文件夹替换旧的，设置会保留（设置存在 %APPDATA%\\SimulSub，不随程序目录走）。")
+        Hint("下载页里文件名带版本号的「Windows-SimulSub-Plus…-x64.zip」是 Windows 版。先退出本程序，解压替换程序文件时保留同目录的 data 文件夹，设置和 key 都保留（数据跟着便携目录走，不写 C 盘 AppData）。")
     }
 }
 

@@ -13,7 +13,7 @@
 | 维度 | Android | Windows |
 |---|---|---|
 | **音频采集方式** | `AudioPlaybackCapture`（内录其他 App 媒体/游戏声音，不用麦克风） | `sysaudio.exe`（WASAPI Loopback 捕获默认播放设备声音，不用麦克风） |
-| **配置与日志目录** | `Android/data/io.github.korenkrita.simulsub/files/` | `%APPDATA%\SimulSub\` |
+| **配置与日志目录** | `Android/data/io.github.korenkrita.simulsub/files/` | 便携程序旁的 `data\`（首次启动迁移旧 `%APPDATA%\SimulSub`） |
 | **密钥加密存储** | **Android Keystore** 加密保存 | **Windows DPAPI** 绑定当前 Windows 账户加密，存于 `keys.json`（其他账户或电脑无法解密） |
 | **更新检查行为** | 读取公开版本清单，可在应用内下载并校验 APK 后拉起系统安装器 | 仅读取公开版本清单，发现新版时打开 GitHub 下载页 |
 | **网络代理策略** | 跟随系统网络 / VPN | 跟随系统代理，代理不可达时回退直连 |

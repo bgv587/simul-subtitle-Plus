@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
- * Optional desktop components, downloaded on demand into %APPDATA%\SimulSub\models so the default zip
+ * Optional desktop components, downloaded on demand next to the app (optional-models/) so the default zip
  * stays small:
  *  - diarization + voiceprints: portable Node 24, diarization-js, onnxruntime-node/onnxruntime-common,
  *    pyannote community-1 models (segmentation-3.0, WeSpeaker ResNet34 embedding, PLDA/VBx params)
