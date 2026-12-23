@@ -11,6 +11,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // org.json is part of Android; on the desktop (and in tests) the reference implementation provides it
     compileOnly("org.json:json:20240303")
+    // in-process MP3 decoding for audio-file import (no external ffmpeg needed for .mp3)
+    implementation("javazoom:jlayer:1.0.1")
     testImplementation("org.json:json:20240303")
     testImplementation("junit:junit:4.13.2")
 }

@@ -23,7 +23,8 @@ Windows 端的「记录」页集成了持久化会议记录、录音、后处理
 「记录 → 导入录音…」支持：
 
 - **WAV**（8/16/24/32-bit PCM 或 32-bit float，单/多声道，任意采样率）直接在本机解码、混单声道并重采样到 16 kHz；
-- **MP3 / M4A / FLAC / OGG** 需要 `ffmpeg` 在 `PATH` 中，用它解码为 16 kHz 单声道 `f32le`。
+- **MP3** 直接在本机用 JLayer 解码（支持 ID3/VBR、单/双声道，自动混单声道并重采样到 16 kHz），不需要 ffmpeg；
+- **M4A / FLAC / OGG** 需要 `ffmpeg` 在 `PATH` 中，用它解码为 16 kHz 单声道 `f32le`。
 
 导入流程：
 

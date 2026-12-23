@@ -1042,7 +1042,7 @@ private fun MeetingsSection() {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Btn("导入录音…", primary = true, enabled = busy == null) {
                 val chooser = JFileChooser().apply {
-                    dialogTitle = "导入录音（WAV 可直接；MP3/M4A/FLAC/OGG 需要 ffmpeg）"
+                    dialogTitle = "导入录音（WAV / MP3 可直接；M4A/FLAC/OGG 需要 ffmpeg）"
                     fileFilter = FileNameExtensionFilter("音频 (*.wav, *.mp3, *.m4a, *.flac, *.ogg)",
                         "wav", "mp3", "m4a", "flac", "ogg")
                 }

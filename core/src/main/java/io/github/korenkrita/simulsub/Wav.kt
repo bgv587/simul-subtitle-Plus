@@ -119,6 +119,10 @@ object WavReader {
         return if (rate == WavWriter.SAMPLE_RATE) mono else resample(mono, rate, WavWriter.SAMPLE_RATE)
     }
 
+    /** Resample mono float samples from [rate] Hz to the app's 16 kHz. */
+    fun resample16k(mono: FloatArray, rate: Int): FloatArray =
+        if (rate == WavWriter.SAMPLE_RATE) mono else resample(mono, rate, WavWriter.SAMPLE_RATE)
+
     /** Linear interpolation; enough for speech recognition after the source's own anti-alias filtering. */
     private fun resample(src: FloatArray, from: Int, to: Int): FloatArray {
         if (src.isEmpty()) return src
@@ -138,15 +142,16 @@ object WavReader {
 }
 
 /**
- * Audio file → 16 kHz mono float samples. WAV is read in-process; other formats (MP3, M4A, FLAC, OGG…) need
- * ffmpeg on PATH, the same fallback realtime-subtitle's tools use for non-WAV inputs.
+ * Audio file → 16 kHz mono float samples. WAV and MP3 are decoded in-process (MP3 through JLayer); other formats
+ * (M4A, FLAC, OGG…) still need ffmpeg on PATH.
  */
 object AudioFileImport {
     fun decode(file: File): FloatArray {
         require(file.isFile) { "找不到录音文件：${file.path}" }
         if (WavReader.isWav(file)) return WavReader.read(file)
+        if (isMp3(file)) return decodeMp3(file)
         val ffmpeg = findFfmpeg() ?: throw IllegalArgumentException(
-            "导入 ${file.extension.uppercase()} 需要 ffmpeg：请把 ffmpeg 放进 PATH，或先转成 WAV（16 kHz 单声道）")
+            "导入 ${file.extension.uppercase()} 需要 ffmpeg：请把 ffmpeg 放进 PATH，或先转成 WAV / MP3")
         val p = ProcessBuilder(ffmpeg, "-v", "error", "-i", file.path, "-f", "f32le", "-ac", "1", "-ar", "16000", "-")
             .redirectErrorStream(false).start()
         val err = StringBuilder()
@@ -162,6 +167,64 @@ object AudioFileImport {
         val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
         val n = b.size / 4
         return FloatArray(n) { bb.getFloat(it * 4) }
+    }
+
+    private fun isMp3(file: File): Boolean {
+        if (file.extension.equals("mp3", ignoreCase = true)) return true
+        return runCatching {
+            file.inputStream().use { s ->
+                val b = ByteArray(3)
+                if (s.read(b) < 2) return false
+                (b[0] == 'I'.code.toByte() && b[1] == 'D'.code.toByte() && b[2] == '3'.code.toByte()) ||
+                    ((b[0].toInt() and 0xFF) == 0xFF && (b[1].toInt() and 0xE0) == 0xE0)
+            }
+        }.getOrDefault(false)
+    }
+
+    /** Decode MPEG audio with JLayer (ID3 tags and VBR handled by its Bitstream), downmix and resample to 16 kHz. */
+    private fun decodeMp3(file: File): FloatArray {
+        val builder = FloatBuilder()
+        var sampleRate = 0
+        val bitstream = javazoom.jl.decoder.Bitstream(java.io.BufferedInputStream(file.inputStream()))
+        try {
+            val decoder = javazoom.jl.decoder.Decoder()
+            while (true) {
+                val header = bitstream.readFrame() ?: break
+                try {
+                    val output = decoder.decodeFrame(header, bitstream) as? javazoom.jl.decoder.SampleBuffer ?: continue
+                    if (sampleRate == 0) sampleRate = output.sampleFrequency
+                    val channels = output.channelCount.coerceAtLeast(1)
+                    val buf = output.buffer
+                    val len = output.bufferLength.coerceIn(0, buf.size)
+                    var i = 0
+                    while (i + channels <= len) {
+                        var sum = 0f
+                        for (c in 0 until channels) sum += buf[i + c] / 32768f
+                        builder.add(sum / channels)
+                        i += channels
+                    }
+                } finally {
+                    bitstream.closeFrame()
+                }
+            }
+        } catch (e: javazoom.jl.decoder.JavaLayerException) {
+            throw IllegalArgumentException("MP3 解码失败：${e.message ?: "文件损坏或不是有效的 MP3"}", e)
+        } finally {
+            runCatching { bitstream.close() }
+        }
+        val mono = builder.toArray()
+        require(mono.isNotEmpty() && sampleRate > 0) { "MP3 文件里没有可解码的音频" }
+        return WavReader.resample16k(mono, sampleRate)
+    }
+
+    private class FloatBuilder {
+        private var data = FloatArray(64 * 1024)
+        private var size = 0
+        fun add(v: Float) {
+            if (size == data.size) data = data.copyOf(data.size * 2)
+            data[size++] = v
+        }
+        fun toArray(): FloatArray = data.copyOf(size)
     }
 
     private fun findFfmpeg(): String? {
