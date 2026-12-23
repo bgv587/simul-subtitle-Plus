@@ -223,8 +223,19 @@ class CaptionService private constructor(private val sysaudio: File) : SessionHo
             lines = lines.map { it.toMeetingLine() }, audioFile = audio, imported = false,
         )
         runCatching { store.save(rec) }.onFailure { logWarn("meeting save: $it", null) }
-        if (prefs.autoMinutes && rec.lines.isNotEmpty()) {
-            Thread({ runCatching { generateMinutesForRecord(rec, store) }.onFailure { logWarn("auto minutes: $it", null) } },
+        val autoPost = audio != null && rec.lines.isNotEmpty() &&
+            ((prefs.autoDiarize && OptionalModels.diarizationInstalled()) ||
+                (prefs.autoRefine && OptionalModels.whisperInstalled()))
+        if (autoPost) {
+            Thread({
+                val processed = runCatching { autoProcessMeeting(rec, store, prefs) }.getOrElse { rec }
+                if (prefs.autoMinutes && processed.lines.isNotEmpty()) {
+                    runCatching { generateMinutesForRecord(processed, store, prefs) }
+                        .onFailure { logWarn("auto minutes: $it", null) }
+                }
+            }, "jpsub-auto-meeting").start()
+        } else if (prefs.autoMinutes && rec.lines.isNotEmpty()) {
+            Thread({ runCatching { generateMinutesForRecord(rec, store, prefs) }.onFailure { logWarn("auto minutes: $it", null) } },
                 "jpsub-minutes").start()
         }
     }

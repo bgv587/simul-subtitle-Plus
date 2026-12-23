@@ -211,6 +211,9 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     var autoMinutes: Boolean get() = bool("autoMinutes", false); set(v) = put("autoMinutes" to v)
     /** After drafting minutes, ask the LLM a second time to verify each claim against the transcript. */
     var verifyMinutes: Boolean get() = bool("verifyMinutes", true); set(v) = put("verifyMinutes" to v)
+    /** After importing/recording, run speaker separation and/or Whisper refinement automatically when installed. */
+    var autoDiarize: Boolean get() = bool("autoDiarize", true); set(v) = put("autoDiarize" to v)
+    var autoRefine: Boolean get() = bool("autoRefine", true); set(v) = put("autoRefine" to v)
     /** Optional diarization/Whisper component folder; empty = next to the app (or repo root in dev). */
     var optionalModelsDirSetting: String get() = str("optionalModelsDir") ?: ""
         set(v) = put("optionalModelsDir" to v.trim())
@@ -302,6 +305,36 @@ class Prefs internal constructor(private val file: File) : SessionPrefs {
     override fun setByokVariant(url: String, model: String, name: String?) = put("byokVariant:$url|$model" to name)
     /** address and model are there (the key may be left empty, for a free service) */
     val byokReady: Boolean get() = ByokTranslator.chatUrl(byokUrl).second != null && byokModel.isNotEmpty()
+
+    /**
+     * 会议纪要 LLM：独立于翻译的地址/模型/密钥；留空则沿用翻译的 LLM。高级设置（User-Agent/请求头）与密钥一起存在 keychain。
+     */
+    val minutesUrl: String get() = str("minutesUrl") ?: ""
+    val minutesModel: String get() = str("minutesModel") ?: ""
+    val minutesKey: String? get() { rev.intValue; return Keychain.get("minutesKey") }
+    val minutesUserAgent: String get() = str("minutesUserAgent") ?: ""
+    val minutesHeaders: List<Pair<String, String>> get() { rev.intValue; return ByokService.parseHeaders(Keychain.get("minutesHeaders")) }
+    private val minutesLock = Any()
+    val minutesIndependent: Boolean get() = ByokTranslator.chatUrl(minutesUrl).second != null && minutesModel.isNotEmpty()
+    fun saveMinutesLlm(url: String, model: String, key: String?, userAgent: String? = null,
+                       headers: List<Pair<String, String>>? = null): Boolean = synchronized(minutesLock) {
+        if (key != null && !Keychain.set("minutesKey", key.trim().ifEmpty { null })) return false
+        if (headers != null && !Keychain.set("minutesHeaders", if (headers.isEmpty()) null else ByokService.storeHeaders(headers))) return false
+        put("minutesUrl" to url.trim(), "minutesModel" to model.trim())
+        if (userAgent != null) put("minutesUserAgent" to userAgent.trim().ifEmpty { null })
+        true
+    }
+    fun clearMinutesLlm(): Boolean = synchronized(minutesLock) {
+        if (!Keychain.set("minutesKey", null) || !Keychain.set("minutesHeaders", null)) return false
+        put("minutesUrl" to null, "minutesModel" to null, "minutesUserAgent" to null)
+        true
+    }
+    /** 纪要用的服务：有独立配置用独立的，否则沿用翻译的 LLM。 */
+    fun minutesService(): ByokService? = synchronized(minutesLock) {
+        if (!minutesIndependent) return byokService()
+        val url = ByokTranslator.chatUrl(minutesUrl).second ?: return byokService()
+        ByokService(url, minutesModel, minutesKey.orEmpty(), minutesUserAgent, minutesHeaders)
+    }
 
     fun listen(l: (String) -> Unit) = listeners.add(l)
     fun unlisten(l: (String) -> Unit) = listeners.remove(l)

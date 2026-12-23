@@ -608,7 +608,8 @@ private val byokResult = mutableStateOf<String?>(null)
 private fun TranslateTab() {
     val running by CaptionService.runningState
     if (running) Note("字幕正在运行：内容类型、结合上文、去掉重复的字、LLM API（切换配置或点保存后）、精修模型从下一句开始生效；智能断句、检查译文（含是否走 Jev）和 Hybrid 开关从下次开始字幕时生效；显示方式马上生效。")
-    Group("LLM API") { Byok(running); ByokAdvanced() }
+    Group("翻译 LLM API") { Byok(running); ByokAdvanced() }
+    Group("会议纪要 LLM API（可选，独立于翻译）") { MinutesLlm() }
     Group("内容") {
         Label("内容类型")
         Scenes()
@@ -783,6 +784,70 @@ private class ByokAdvancedDraft(d: ByokDraft) {
     var status by mutableStateOf<String?>(null)
 }
 private val byokAdvanced = mutableStateOf<ByokAdvancedDraft?>(null)
+
+/** 会议纪要 LLM 的独立配置草稿（留空表示沿用翻译 LLM）。 */
+private class MinutesLlmDraft {
+    var url by mutableStateOf(prefs.minutesUrl)
+    var model by mutableStateOf(prefs.minutesModel)
+    var key by mutableStateOf("")
+    var clearKey by mutableStateOf(false)
+    var msg by mutableStateOf<String?>(null)
+    var ok by mutableStateOf(false)
+}
+private val minutesLlmDraft = mutableStateOf(MinutesLlmDraft())
+
+@Composable
+private fun MinutesLlm() {
+    val d = minutesLlmDraft.value
+    val savedKey = prefs.minutesKey
+    val independent = prefs.minutesIndependent
+    Hint("会议纪要、行动项和复核用这里的 LLM；留空则沿用上面的翻译 LLM。只发送转写文字，不发送声音。")
+    Label("会议纪要服务地址（OpenAI 兼容）")
+    Field(d.url, { d.url = it; d.msg = null }, "留空 = 沿用翻译 LLM")
+    Label("会议纪要模型 ID")
+    Field(d.model, { d.model = it; d.msg = null }, "留空 = 沿用翻译 LLM")
+    Label(when {
+        savedKey != null -> "会议纪要 API Key：已保存（…${savedKey.takeLast(4)}）"
+        d.clearKey -> "会议纪要 API Key：保存后清除（不需要 key 的服务可以空着）"
+        else -> "会议纪要 API Key：没填（不需要 key 的服务可以空着）"
+    })
+    Field(d.key, { d.key = it; d.msg = null }, if (savedKey != null) "输入新的 key 来替换" else "在这里粘贴 key", password = true)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextBtn("清除独立配置", enabled = independent || d.url.isNotBlank() || d.model.isNotBlank() || d.key.isNotBlank()) {
+            if (!prefs.clearMinutesLlm()) { d.msg = "⚠ 清除 key/请求头失败，请再试一次"; d.ok = false }
+            else {
+                minutesLlmDraft.value = MinutesLlmDraft().also { it.msg = "已清除独立配置，会议纪要沿用翻译 LLM"; it.ok = true }
+            }
+        }
+        Grow()
+        TextBtn("清除 key", enabled = savedKey != null) { d.clearKey = true; d.key = ""; d.msg = null }
+        Btn("保存", primary = true) {
+            val u = d.url.trim(); val m = d.model.trim(); val k = d.key.trim()
+            when {
+                u.isEmpty() && m.isEmpty() -> {
+                    if (!prefs.clearMinutesLlm()) { d.msg = "⚠ 清除独立配置失败，请再试一次"; d.ok = false }
+                    else { minutesLlmDraft.value = MinutesLlmDraft().also { it.msg = "已保存：会议纪要沿用翻译 LLM"; it.ok = true } }
+                }
+                u.isEmpty() || m.isEmpty() -> { d.msg = "⚠ 地址和模型 ID 要一起填；都留空则沿用翻译 LLM"; d.ok = false }
+                else -> {
+                    val (bad, _) = ByokTranslator.chatUrl(u)
+                    when {
+                        bad != null -> { d.msg = "⚠ $bad"; d.ok = false }
+                        m.any { it.isWhitespace() } -> { d.msg = "⚠ 模型 ID 里不要有空格"; d.ok = false }
+                        k.isNotEmpty() && !Jev.validKey(k) -> { d.msg = "⚠ key 里有空格、换行或特殊字符，请重新复制"; d.ok = false }
+                        else -> {
+                            val keyArg = k.ifEmpty { if (d.clearKey) "" else null }
+                            if (!prefs.saveMinutesLlm(u, m, keyArg)) { d.msg = "⚠ key 没能存进加密文件，请再试一次"; d.ok = false }
+                            else { minutesLlmDraft.value = MinutesLlmDraft().also { it.msg = "已保存会议纪要 LLM（独立于翻译）"; it.ok = true } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val shown = d.msg ?: if (independent) "当前：会议纪要使用独立配置 ${prefs.minutesUrl} · ${prefs.minutesModel}" else "当前：会议纪要沿用翻译 LLM"
+    Hint(shown, if (d.msg != null && !d.ok) C.err else C.text2)
+}
 
 /**
  * 高级设置 of the LLM API: the User-Agent (empty = ours) and extra request headers, one row of two boxes each. 好
@@ -1051,7 +1116,10 @@ private fun MeetingsSection() {
                     busy = "正在导入 ${file.name}"; err = null; msg = null; workPct = 0; workStage = "准备中"
                     Thread({
                         runCatching {
-                            importAudioMeeting(file, store, prefs) { stage, pct ->
+                            var r = importAudioMeeting(file, store, prefs) { stage, pct ->
+                                java.awt.EventQueue.invokeLater { workStage = stage; workPct = pct * 10 }
+                            }
+                            autoProcessMeeting(r, store, prefs) { stage, pct ->
                                 java.awt.EventQueue.invokeLater { workStage = stage; workPct = pct * 10 }
                             }
                         }
@@ -1079,7 +1147,9 @@ private fun MeetingsSection() {
         Hint("每次开始字幕可自动保存一条会议记录，并录下 16 kHz 单声道 WAV；也可以导入已有录音，按当前识别/翻译/场景设置离线转写。录音保存在本机，删除会议会一并删除录音。")
         SwitchRow("保存每次字幕为会议记录", "停止字幕后写入本机会议历史（标题、时间、逐句原文和译文）。", prefs.saveMeetings) { prefs.saveMeetings = it }
         SwitchRow("同时保存录音（WAV）", "把这次采集到的系统声音存成 16 kHz 单声道 WAV，方便回听和导入。1 小时约 115 MB。", prefs.saveMeetingAudio) { prefs.saveMeetingAudio = it }
-        SwitchRow("停止后自动生成纪要", "停止字幕并保存会议后，用当前 LLM API 自动生成结构化纪要；会多一次模型请求。", prefs.autoMinutes) { prefs.autoMinutes = it }
+        SwitchRow("识别后自动区分说话人", "导入录音或停止字幕保存会议后，如果已安装说话人分离组件，自动标记说话人并匹配本机声纹（默认开启；未安装组件时自动跳过）。", prefs.autoDiarize) { prefs.autoDiarize = it }
+        SwitchRow("识别后自动 Whisper 精修", "导入录音或停止字幕保存会议后，如果已安装 Whisper 组件，自动精修并挂到字幕上（默认开启；NVIDIA CUDA 版快很多，未安装组件时跳过）。", prefs.autoRefine) { prefs.autoRefine = it }
+        SwitchRow("停止后自动生成纪要", "停止字幕并保存会议后，用「会议纪要 LLM」自动生成结构化纪要；会多一次模型请求。", prefs.autoMinutes) { prefs.autoMinutes = it }
         SwitchRow("纪要生成后自动复核", "用独立提示让 LLM 复核每条结论是否能被转写支持，不支持的会加「复核」标记；会多一次模型请求。", prefs.verifyMinutes) { prefs.verifyMinutes = it }
         err?.let { Hint(it, C.err) }
         msg?.let { Hint(it, C.ok) }

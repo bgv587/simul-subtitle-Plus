@@ -29,14 +29,44 @@ fun ensureByokVariant(prefs: Prefs, service: ByokService, target: Target): Strin
 /** Generate minutes for [record] with the configured BYOK service and save them into its JSON file. */
 fun generateMinutesForRecord(record: MeetingRecord, store: MeetingStore, prefs: Prefs = Prefs.prefs,
                              useRecut: Boolean = false): MeetingRecord {
-    val service = prefs.byokService()?.takeIf { it.model.isNotEmpty() }
-        ?: error("LLM API 还没填完整（地址、模型 ID），请到设置「翻译」里填好")
+    val service = prefs.minutesService()?.takeIf { it.model.isNotEmpty() }
+        ?: error("会议纪要 LLM 还没填完整：请在设置里填「会议纪要 LLM」，或填好「翻译 LLM」让它沿用")
     val variant = ensureByokVariant(prefs, service, prefs.targetLang)
     val src = if (useRecut) record.copy(lines = record.linesFor(true)) else record
     val md = generateMeetingMinutes(src, service, variant, prefs.targetLang, verify = prefs.verifyMinutes).getOrThrow()
     val updated = record.copy(minutes = md, minutesAt = LocalDateTime.now().format(MEETING_TIME))
     store.save(updated)
     return updated
+}
+
+/**
+ * Run the configured automatic post-processing after an import/recording: diarization first, then Whisper refinement.
+ * Each step is skipped when its switch is off, its optional component is not installed, or there is no saved audio.
+ */
+fun autoProcessMeeting(
+    record: MeetingRecord,
+    store: MeetingStore,
+    prefs: Prefs = Prefs.prefs,
+    onProgress: (String, Int) -> Unit = { _, _ -> },
+): MeetingRecord {
+    var rec = record
+    if (prefs.autoDiarize && rec.audioFile != null && rec.lines.isNotEmpty() && OptionalModels.diarizationInstalled()) {
+        onProgress("自动区分说话人…", 0)
+        rec = runCatching {
+            diarizeMeeting(rec, store, useRecut = false, voiceprints = voiceprintStore()) { p, stage ->
+                onProgress("自动区分说话人（$stage）…", (p / 10).coerceIn(0, 100))
+            }
+        }.getOrElse { rec }
+    }
+    if (prefs.autoRefine && rec.audioFile != null && rec.lines.isNotEmpty() && OptionalModels.whisperInstalled()) {
+        onProgress("自动 Whisper 精修…", 0)
+        rec = runCatching {
+            refineMeetingWithWhisper(rec, store, useRecut = false) { p ->
+                onProgress("自动 Whisper 精修…", (p / 10).coerceIn(0, 100))
+            }.first
+        }.getOrElse { rec }
+    }
+    return rec
 }
 
 private fun translatorFor(prefs: Prefs, source: Lang?, target: Target): Mt? {
