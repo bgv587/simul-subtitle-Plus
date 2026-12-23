@@ -32,6 +32,8 @@ object OptionalModels {
     private const val PLDA_SHA = "528e539c912eb559e86616905b06c6d016d04dd72af7200917503d087699fa75"
     private const val WHISPER_BIN_URL =
         "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-blas-bin-x64.zip"
+    private const val WHISPER_CUDA_URL =
+        "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip"
     private const val WHISPER_MODEL_URL =
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
     const val WHISPER_MODEL_NAME = "ggml-large-v3-turbo-q5_0.bin"
@@ -71,6 +73,8 @@ object OptionalModels {
     val diarModels: File get() = File(diarRoot, "models")
     val whisperRoot: File get() = File(root, "whisper")
     val whisperExe: File get() = File(whisperRoot, "Release/whisper-cli.exe")
+    val whisperCudaRoot: File get() = File(whisperRoot, "cuda")
+    val whisperCudaExe: File get() = File(whisperCudaRoot, "Release/whisper-cli.exe")
     val whisperModel: File get() = File(whisperRoot, WHISPER_MODEL_NAME)
     val nodeExe: File get() = File(diarRoot, "node.exe")
 
@@ -90,7 +94,19 @@ object OptionalModels {
             File(diarModels, "plda-params-vbx.json").isFile
     }
 
-    fun whisperInstalled(): Boolean = whisperExe.isFile && whisperModel.isFile && whisperModel.length() > 500_000_000L
+    fun whisperCpuInstalled(): Boolean =
+        whisperExe.isFile && whisperModel.isFile && whisperModel.length() > 500_000_000L
+
+    fun whisperCudaInstalled(): Boolean =
+        whisperCudaExe.isFile && File(whisperCudaRoot, "Release/ggml-cuda.dll").isFile &&
+            whisperModel.isFile && whisperModel.length() > 500_000_000L
+
+    fun whisperInstalled(): Boolean = whisperCpuInstalled() || whisperCudaInstalled()
+
+    /** Which whisper.cpp sidecar to run: CUDA when installed (the user chose the GPU build), else CPU. */
+    fun whisperActiveExe(): File = if (whisperCudaInstalled()) whisperCudaExe else whisperExe
+
+    fun whisperUsesCuda(): Boolean = whisperCudaInstalled()
 
     /** Install/repair the diarization component; [onProgress] receives (label, received bytes, total bytes). */
     fun installDiarization(onProgress: (String, Long, Long) -> Unit) {
@@ -155,20 +171,31 @@ object OptionalModels {
         }
     }
 
-    /** Install/repair Whisper refinement; [onProgress] receives (label, received bytes, total bytes). */
-    fun installWhisper(onProgress: (String, Long, Long) -> Unit) {
+    /**
+     * Install/repair Whisper refinement; [onProgress] receives (label, received bytes, total bytes).
+     * [cuda] installs the NVIDIA CUDA 12 build (~1.3 GB unpacked, needs an NVIDIA GPU/driver) instead of the
+     * CPU BLAS build (~25 MB sidecar); both share the same ~574 MB model.
+     */
+    fun installWhisper(onProgress: (String, Long, Long) -> Unit, cuda: Boolean = false) {
         requireOffSystemDrive()
         val dir = whisperRoot.also { it.mkdirs() }
         val downloads = File(dir, "downloads").also { it.mkdirs() }
         try {
-            if (!whisperExe.isFile) {
-                val zip = File(downloads, "whisper-bin.zip")
-                download(WHISPER_BIN_URL, zip, null, "whisper.cpp 侧车", onProgress)
+            val targetRoot = if (cuda) whisperCudaRoot.also { it.mkdirs() } else dir
+            val exe = if (cuda) whisperCudaExe else whisperExe
+            if (!exe.isFile) {
+                val zip = File(downloads, if (cuda) "whisper-cuda.zip" else "whisper-cpu.zip")
+                download(
+                    if (cuda) WHISPER_CUDA_URL else WHISPER_BIN_URL, zip, null,
+                    if (cuda) "whisper.cpp CUDA 侧车" else "whisper.cpp CPU 侧车", onProgress,
+                )
                 onProgress("解压 whisper.cpp", 0, 0)
-                unzipTo(zip, dir)
+                if (cuda) unzipTo(zip, targetRoot) { name ->
+                    name == "Release/whisper-cli.exe" || (name.startsWith("Release/") && name.endsWith(".dll"))
+                } else unzipTo(zip, targetRoot)
                 zip.delete()
             }
-            check(whisperExe.isFile) { "whisper.cpp 压缩包里没有 Release/whisper-cli.exe" }
+            check(exe.isFile) { "whisper.cpp 压缩包里没有 Release/whisper-cli.exe" }
             val model = whisperModel
             if (!model.isFile || model.length() <= 500_000_000L) {
                 model.delete()
@@ -303,13 +330,13 @@ object OptionalModels {
         }
     }
 
-    private fun unzipTo(zip: File, dest: File) {
+    private fun unzipTo(zip: File, dest: File, filter: (String) -> Boolean = { true }) {
         val base = dest.canonicalFile
         ZipInputStream(FileInputStream(zip)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val name = entry.name.replace('\\', '/')
-                if (!entry.isDirectory && name.isNotBlank()) {
+                if (!entry.isDirectory && name.isNotBlank() && filter(name)) {
                     val target = File(base, name)
                     require(target.canonicalPath.startsWith(base.path + File.separator)) { "非法的压缩包路径：$name" }
                     target.parentFile?.mkdirs()

@@ -12,6 +12,7 @@
 ## 未发布
 
 - **加** 可选模型按需下载（桌面端）：单独下载到应用旁边的 `optional-models` 目录（源码运行是项目根目录，界面可改到其他盘目录，禁止选 C 盘），不塞进默认 zip。说话人分离 + 声纹约 180 MB（便携 Node 24、diarization-js、onnxruntime-node 1.31.1、pyannote community-1 的 segmentation-3.0/WeSpeaker ResNet34/PLDA-VBx）；Whisper 精修约 600 MB（whisper.cpp `whisper-cli.exe` + `ggml-large-v3-turbo-q5_0.bin`）。下载带进度、模型 SHA-256 校验，可断点续传
+- **加** Whisper CUDA 加速（桌面端）：可选模型新增 NVIDIA GPU 版 whisper.cpp CUDA 12.4 侧车（含 CUDA 12 运行库，下载约 701 MB + 模型约 574 MB，解压后约 1.3 GB），与 CPU 版共用模型，安装后自动优先使用；实测 i5-12400 CPU 9.5 分钟录音约 3 分钟，RTX 3060 Ti CUDA 约 12 秒（1 小时约 1.3 分钟）。说话人分离的 DirectML 实测比 CPU 慢约 4 倍，继续使用 CPU
 - **改** 桌面端数据改放便携程序旁的 `data\`：设置、密钥、日志、会议记录/WAV、声纹和临时文件都不再写 C 盘 `%APPDATA%`；首次启动会把旧的 `%APPDATA%\SimulSub` 数据整体移过来。可选模型也在应用旁的 `optional-models\`（界面可改到其他盘，禁止 C 盘）
 - **加** 说话人分离与声纹（桌面端）：会议详情「区分说话人」读取已存 WAV，跑 dsh-meeting 同款 pyannote community-1 管线（滑窗分割、WeSpeaker 声纹、PLDA+AHC+VBx）；每条字幕按覆盖语音严格多数归属，50/50 或置信度低留空；编号按首次出现重排。支持改名并保存到会议；每句可「存声纹」登记到本机 `voiceprints.json`，之后自动匹配（余弦≥0.55 且领先≥0.08）；「本机声纹」区可删除/清空
 - **加** Whisper 精修（桌面端）：按语言把字幕分成同语言连续段，调用 whisper.cpp 侧车；结果挂到原字幕 `refined` 字段，不替换原文/时间轴；过滤字幕组/广告幻觉和长度异常；字幕下方显示 `Whisper：…`，导出和纪要优先使用精修原文
@@ -38,7 +39,7 @@
 - **加** 会议记录持久化与录音（桌面端）：每次开始字幕在 `%APPDATA%\SimulSub\meetings\` 保存 `<id>.json`（标题、时间、时长、语言、场景、逐句原文/译文）和可选的 16 kHz 单声道 WAV（1 小时约 115 MB）；「记录」页可查看历史、逐句转写、播放录音、导出转写、删除。可在设置里关掉保存或录音
 - **加** 导入录音（桌面端）：选择 WAV（8/16/24/32-bit PCM/float、多声道、任意采样率）直接离线转写；MP3/M4A/FLAC/OGG 通过 PATH 里的 `ffmpeg` 解码。使用当前识别引擎、标点模型、场景/术语、上文和翻译设置，按语音停顿切句、同语种直出，结果保存为一条会议记录
 - **加** 结构化会议纪要：用当前 LLM API 生成 JSON（标题、简述/主题、摘要、决定、行动项、待确认问题）并渲染 Markdown；每条结论/行动项要求给 `id + quote`，程序只接受转写里真实存在且逐字匹配的引用，没有有效引用的标 `〔未核实〕`；支持手动生成、停止后自动生成、导出 `.md`
-- **测** core 282 个用例、desktop 17 个用例全部通过（新增会议存取、WAV 读写/重采样、导入转写/同语种/上文、纪要引用校验、精切版存取/切换、复核解析与标记、说话人对齐、声纹匹配/持久化、Whisper 精修挂接）；桌面端与安卓端 Kotlin 编译通过；另手工跑通可选组件下载、pyannote 分离（4 人样例）和 Whisper 精修（真实 WAV）
+- **测** core 282 个用例、desktop 17 个用例全部通过（新增会议存取、WAV 读写/重采样、导入转写/同语种/上文、纪要引用校验、精切版存取/切换、复核解析与标记、说话人对齐、声纹匹配/持久化、Whisper 精修挂接）；桌面端与安卓端 Kotlin 编译通过；另手工跑通可选组件下载、pyannote 分离（4 人样例）、Whisper CPU 精修和 CUDA 12 精修（RTX 3060 Ti）
 - **文档** `docs/architecture.md`、`docs/translation.md`、`docs/logs.md`、`docs/build.md`、`README.md` 补 Hybrid、按应用采集、同语种直出、中文夹英文、本地断句与标点模型
 
 ## Plus1008 — 10-22 16:45

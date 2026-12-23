@@ -25,7 +25,7 @@ fun refineMeetingWithWhisper(
     useRecut: Boolean = false,
     onProgress: (Int) -> Unit = {},
 ): Pair<MeetingRecord, Int> {
-    check(OptionalModels.whisperInstalled()) { "Whisper 精修组件未安装：请在「记录」页下载可选模型（约 600 MB）" }
+    check(OptionalModels.whisperInstalled()) { "Whisper 精修组件未安装：请在「记录」页下载可选模型（CPU 约 600 MB / NVIDIA CUDA 约 1.3 GB）" }
     val wavFile = store.audioFile(record) ?: error("这条会议没有保存录音，无法 Whisper 精修")
     val lines = record.linesFor(useRecut)
     val samples = WavReader.read(wavFile)
@@ -75,7 +75,7 @@ fun refineMeetingWithWhisper(
             }
             try {
                 val base = run.start
-                val runParts = runWhisperCli(wavPath, prefix, run.lang) { fraction ->
+                val runParts = runWhisperCli(wavPath, prefix, run.lang, OptionalModels.whisperActiveExe()) { fraction ->
                     val value = ((doneSeconds + fraction * (run.end - run.start)) / totalSeconds * 1000.0).toInt()
                     runCatching { onProgress(value.coerceIn(0, 1000)) }
                 }
@@ -97,10 +97,11 @@ fun refineMeetingWithWhisper(
 
     val result = assignRefined(lines, segments)
     val now = LocalDateTime.now().format(REFINE_TIME)
+    val engine = if (OptionalModels.whisperUsesCuda()) "Whisper large-v3-turbo (CUDA)" else "Whisper large-v3-turbo (CPU)"
     val updated = if (useRecut) record.copy(
-        recutLines = result.lines, refineAt = now, refineEngine = "Whisper large-v3-turbo",
+        recutLines = result.lines, refineAt = now, refineEngine = engine,
     ) else record.copy(
-        lines = result.lines, refineAt = now, refineEngine = "Whisper large-v3-turbo",
+        lines = result.lines, refineAt = now, refineEngine = engine,
     )
     store.save(updated)
     return updated to result.changed
@@ -110,11 +111,12 @@ private fun runWhisperCli(
     wav: File,
     outPrefix: File,
     language: String,
+    exe: File,
     onProgress: (Double) -> Unit,
 ): List<RefinedSegment> {
     val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 14)
     val cmd = listOf(
-        OptionalModels.whisperExe.absolutePath,
+        exe.absolutePath,
         "-m", OptionalModels.whisperModel.absolutePath,
         "-f", wav.absolutePath,
         "-oj",
@@ -124,7 +126,7 @@ private fun runWhisperCli(
         "-np", "-pp",
     )
     val proc = ProcessBuilder(cmd)
-        .directory(File(OptionalModels.whisperRoot, "Release"))
+        .directory(exe.parentFile)
         .redirectErrorStream(true)
         .start()
     val output = StringBuilder()

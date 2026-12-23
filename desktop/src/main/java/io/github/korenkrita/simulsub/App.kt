@@ -1317,7 +1317,8 @@ private fun OptionalModelsSection() {
     var err by remember { mutableStateOf<String?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     val diarReady = remember(tick) { OptionalModels.diarizationInstalled() }
-    val whisperReady = remember(tick) { OptionalModels.whisperInstalled() }
+    val whisperCpuReady = remember(tick) { OptionalModels.whisperCpuInstalled() }
+    val whisperCudaReady = remember(tick) { OptionalModels.whisperCudaInstalled() }
     val modelRoot = remember(tick) { OptionalModels.root }
     val onSystemDrive = remember(tick, modelRoot) { OptionalModels.isOnSystemDrive(modelRoot) }
     Group("可选模型（按需下载，不随安装包）") {
@@ -1379,28 +1380,53 @@ private fun OptionalModelsSection() {
             Column(Modifier.weight(1f)) {
                 Text("Whisper 精修", fontSize = 15.sp, color = C.text, fontWeight = FontWeight.Medium)
                 Text(
-                    if (whisperReady) "已安装：${OptionalModels.whisperExe.path} + ${OptionalModels.WHISPER_MODEL_NAME}"
-                    else "约 600 MB · whisper.cpp 侧车 + ggml-large-v3-turbo-q5_0",
+                    when {
+                        whisperCudaReady -> "已安装 CUDA 版：${OptionalModels.whisperCudaExe.path}（使用 NVIDIA GPU）"
+                        whisperCpuReady -> "已安装 CPU 版：${OptionalModels.whisperExe.path}"
+                        else -> "CPU 版约 600 MB；有 NVIDIA 显卡可选 CUDA 版（约 1.3 GB，1 小时录音约 1～2 分钟）"
+                    },
                     fontSize = 12.sp, color = C.muted,
                 )
             }
-            if (whisperReady) Text("已安装", color = C.ok, fontSize = 13.sp)
-            else Btn("下载", enabled = busy == null && !onSystemDrive) {
-                busy = "正在下载 Whisper 精修组件"; label = ""; pct = null; err = null; msg = null
+            if (whisperCudaReady) Text("CUDA 已安装", color = C.ok, fontSize = 13.sp)
+            else if (whisperCpuReady) Text("CPU 已安装", color = C.ok, fontSize = 13.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!whisperCpuReady) Btn("下载 CPU 版（约 600 MB）", enabled = busy == null && !onSystemDrive) {
+                busy = "正在下载 Whisper CPU 版"; label = ""; pct = null; err = null; msg = null
                 Thread({
                     runCatching {
-                        OptionalModels.installWhisper { l, received, total ->
+                        OptionalModels.installWhisper({ l, received, total ->
                             val p = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else null
                             java.awt.EventQueue.invokeLater { label = l; pct = p }
-                        }
+                        }, cuda = false)
                     }.onSuccess { java.awt.EventQueue.invokeLater {
-                        busy = null; label = ""; pct = null; tick++; msg = "Whisper 精修组件已安装"
+                        busy = null; label = ""; pct = null; tick++; msg = "Whisper CPU 版已安装"
                     } }.onFailure { e -> java.awt.EventQueue.invokeLater {
                         busy = null; pct = null; err = "Whisper 组件下载失败：${e.message ?: e.javaClass.simpleName}"
                     } }
-                }, "jpsub-download-whisper").start()
+                }, "jpsub-download-whisper-cpu").start()
+            }
+            if (!whisperCudaReady) {
+                if (!whisperCpuReady) Spacer(Modifier.width(6.dp))
+                Btn("下载 NVIDIA GPU 版（约 1.3 GB）", enabled = busy == null && !onSystemDrive) {
+                    busy = "正在下载 Whisper CUDA 版"; label = ""; pct = null; err = null; msg = null
+                    Thread({
+                        runCatching {
+                            OptionalModels.installWhisper({ l, received, total ->
+                                val p = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 100) else null
+                                java.awt.EventQueue.invokeLater { label = l; pct = p }
+                            }, cuda = true)
+                        }.onSuccess { java.awt.EventQueue.invokeLater {
+                            busy = null; label = ""; pct = null; tick++; msg = "Whisper CUDA 版已安装（需要 NVIDIA 显卡）"
+                        } }.onFailure { e -> java.awt.EventQueue.invokeLater {
+                            busy = null; pct = null; err = "Whisper CUDA 组件下载失败：${e.message ?: e.javaClass.simpleName}"
+                        } }
+                    }, "jpsub-download-whisper-cuda").start()
+                }
             }
         }
+        Hint("CUDA 版使用 whisper.cpp 的 NVIDIA CUDA 12 构建，实测 RTX 3060 Ti 上 9.5 分钟录音约 12 秒（CPU 约 3 分钟）；下载包约 701 MB + 574 MB 模型，解压后约 1.3 GB。", C.muted)
         if (busy != null) Hint("$busy${if (label.isNotEmpty()) " · $label" else ""}${pct?.let { " · $it%" } ?: ""}", C.muted)
         err?.let { Hint(it, C.err) }
         msg?.let { Hint(it, C.ok) }

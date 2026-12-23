@@ -49,10 +49,11 @@ Windows 端的「记录」页集成了持久化会议记录、录音、后处理
 
 | 组件 | 大小 | 内容 |
 |---|---|---|
-| 说话人分离 + 声纹 | 约 180 MB | 便携 Node 24、diarization-js、onnxruntime-node 1.31.1（含 onnxruntime-common）、pyannote community-1：`segmentation-3.0.onnx`、WeSpeaker `embedding-resnet34.onnx`、PLDA/VBx 参数 |
-| Whisper 精修 | 约 600 MB | whisper.cpp Windows 侧车（`whisper-cli.exe`）与 `ggml-large-v3-turbo-q5_0.bin` |
+| 说话人分离 + 声纹 | 约 180 MB | 便携 Node 24、diarization-js、onnxruntime-node 1.31.1（含 onnxruntime-common）、pyannote community-1：`segmentation-3.0.onnx`、WeSpeaker `embedding-resnet34.onnx`、PLDA/VBx 参数。ONNX Runtime 走 CPU（DirectML 实测更慢，不启用） |
+| Whisper 精修（CPU） | 约 600 MB | whisper.cpp CPU/BLAS 侧车（`whisper-cli.exe`）与 `ggml-large-v3-turbo-q5_0.bin` |
+| Whisper 精修（NVIDIA CUDA） | 约 1.3 GB | whisper.cpp CUDA 12.4 侧车（含 `ggml-cuda.dll`、cuBLAS/cuDART 等 CUDA 12 运行库，下载 701 MB，解压后约 1.3 GB）与同一模型；安装后自动优先使用 |
 
-模型文件下载后按 SHA-256 校验（Whisper 模型校验大小），解压后的运行库位于 `optional-models/diarization/node_modules/` 和 `optional-models/whisper/Release/`。
+模型文件下载后按 SHA-256 校验（Whisper 模型校验大小），解压后的运行库位于 `optional-models/diarization/node_modules/`、`optional-models/whisper/Release/`（CPU）和 `optional-models/whisper/cuda/Release/`（CUDA）。
 
 ## 说话人分离与声纹
 
@@ -69,6 +70,8 @@ Windows 端的「记录」页集成了持久化会议记录、录音、后处理
 
 安装 Whisper 组件后，会议详情点「Whisper 精修」：
 
+- CPU 版与 NVIDIA CUDA 版共用同一模型，CUDA 版安装后自动优先使用，`refineEngine` 会标注 `(CUDA)` 或 `(CPU)`；
+- 实测（i5-12400 CPU / RTX 3060 Ti）：9.5 分钟录音 CPU 约 3 分钟（RTF 0.32，1 小时约 19 分钟），CUDA 约 12 秒（RTF 0.022，1 小时约 1.3 分钟）；没有 NVIDIA 显卡时用 CPU 版即可；
 - 按转写文本的书写系统（中文/日语/英语/韩语）分组成同语言连续段，分别调用 `whisper-cli.exe`，避免多语种会议被整段强制成一种语言；
 - 结果按时间重叠挂到已有的字幕行 `refined` 字段，不替换 `source/target`、不重切时间轴；
 - 丢弃常见字幕组/广告/纯标点幻觉、Whitespace 归一化，并按原文长度过滤（合并后 0.25～3 倍之外丢弃）；
