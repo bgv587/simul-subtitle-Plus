@@ -48,10 +48,16 @@ private fun translatorFor(prefs: Prefs, source: Lang?, target: Target): Mt? {
 }
 
 /** Decode samples with the shared local models; returns the translated lines and engine label. */
-private fun transcribeSamples(samples: FloatArray, prefs: Prefs): Pair<List<TranscriptLine>, String> {
+private fun transcribeSamples(
+    samples: FloatArray,
+    prefs: Prefs,
+    onProgress: (String, Int) -> Unit = { _, _ -> },
+): Pair<List<TranscriptLine>, String> {
     val source = prefs.sourceLang
     val target = prefs.targetLang
+    val totalMs = samples.size * 1000L / 16_000
     val mt = translatorFor(prefs, source, target)
+    onProgress("加载识别模型…", 6)
     val vad = SileroProb(modelsDir)
     val punct = if (prefs.punctuate) punctuationModel(modelsDir) else null
     var asr: Asr? = null
@@ -65,12 +71,17 @@ private fun transcribeSamples(samples: FloatArray, prefs: Prefs): Pair<List<Tran
             val a = SenseVoiceAsr(modelsDir, 4, prefs.asrSvLang, punct)
             asr = a; releaseAsr = a::release
         }
+        onProgress("识别与翻译中…", 16)
         val cfg = TranscribeConfig(
             source = source, target = target,
             contextSentences = if (prefs.contextOn) prefs.contextSentences else 0,
             endSilenceMs = prefs.endSilenceMs, maxUtteranceMs = prefs.maxUtteranceMs,
         )
-        val lines = transcribeAudio(samples, { f -> vad.prob(f) }, asr!!, mt, cfg)
+        val lines = transcribeAudio(samples, { f -> vad.prob(f) }, asr!!, mt, cfg, onProgress = { doneMs ->
+            val pct = 16 + ((doneMs.coerceIn(0, totalMs).toDouble() / maxOf(1, totalMs)) * 78).toInt()
+            onProgress("识别与翻译中…", pct.coerceIn(16, 94))
+        })
+        onProgress("整理转写结果…", 96)
         val engine = "导入 · " + if (prefs.asrBackend == ASR_QWEN3) "Qwen3-ASR" else "SenseVoice"
         return lines to engine
     } finally {
@@ -83,10 +94,18 @@ private fun transcribeSamples(samples: FloatArray, prefs: Prefs): Pair<List<Tran
  * Import one audio file: decode to 16 kHz mono, transcribe + translate with the local models, write a normalized
  * WAV (when enabled) and save a meeting record. Blocking: call from a background thread.
  */
-fun importAudioMeeting(file: File, store: MeetingStore, prefs: Prefs = Prefs.prefs): MeetingRecord {
+fun importAudioMeeting(
+    file: File,
+    store: MeetingStore,
+    prefs: Prefs = Prefs.prefs,
+    onProgress: (String, Int) -> Unit = { _, _ -> },
+): MeetingRecord {
+    onProgress("解码录音文件…", 1)
     val samples = AudioFileImport.decode(file)
     require(samples.isNotEmpty()) { "录音是空的" }
-    val (lines, engine) = transcribeSamples(samples, prefs)
+    onProgress("解码完成", 5)
+    val (lines, engine) = transcribeSamples(samples, prefs, onProgress)
+    onProgress("写入会议记录…", 98)
     val now = LocalDateTime.now()
     val id = store.newId(now)
     var audioName: String? = null
@@ -114,6 +133,7 @@ fun importAudioMeeting(file: File, store: MeetingStore, prefs: Prefs = Prefs.pre
         lines = lines.map { it.toMeetingLine() }, audioFile = audioName, imported = true,
     )
     store.save(rec)
+    onProgress("完成", 100)
     return rec
 }
 
@@ -121,12 +141,19 @@ fun importAudioMeeting(file: File, store: MeetingStore, prefs: Prefs = Prefs.pre
  * Post-processing step 1: rebuild a meeting's transcript from its saved WAV with the current models/settings.
  * The original transcript stays in `lines`; the new one goes to `recutLines` (原版 / 精切 switch in the record page).
  */
-fun retranscribeMeeting(record: MeetingRecord, store: MeetingStore, prefs: Prefs = Prefs.prefs): MeetingRecord {
+fun retranscribeMeeting(
+    record: MeetingRecord,
+    store: MeetingStore,
+    prefs: Prefs = Prefs.prefs,
+    onProgress: (String, Int) -> Unit = { _, _ -> },
+): MeetingRecord {
     val wav = store.audioFile(record) ?: error("这条会议没有保存录音，无法重新转写")
+    onProgress("读取会议录音…", 2)
     val samples = WavReader.read(wav)
     require(samples.isNotEmpty()) { "会议录音是空的" }
-    val (lines, engine) = transcribeSamples(samples, prefs)
+    val (lines, engine) = transcribeSamples(samples, prefs, onProgress)
     if (lines.isEmpty()) error("没有识别到语音（检查录音或识别语种）")
+    onProgress("写入精切结果…", 98)
     val updated = record.copy(
         recutLines = lines.map { it.toMeetingLine() },
         recutAt = LocalDateTime.now().format(MEETING_TIME),

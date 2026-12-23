@@ -21,6 +21,7 @@ fun transcribeAudio(
     mt: Mt?,
     cfg: TranscribeConfig,
     onLine: (TranscriptLine) -> Unit = {},
+    onProgress: (Long) -> Unit = {},
 ): List<TranscriptLine> {
     val lines = ArrayList<TranscriptLine>()
     val previous = ArrayDeque<String>()
@@ -55,6 +56,7 @@ fun transcribeAudio(
 
     val frame = FloatArray(512)
     var pos = 0
+    var lastProgressMs = -1_000L
     while (pos < samples.size) {
         val n = minOf(frame.size, samples.size - pos)
         java.util.Arrays.fill(frame, 0f)
@@ -62,8 +64,13 @@ fun transcribeAudio(
         val endAt = (pos + n).toLong() * 1000 / 16_000
         seg.accept(frame.copyOf(), vadProb(frame), endAt)
         pos += n
+        if (endAt - lastProgressMs >= 1_000L) {
+            lastProgressMs = endAt
+            onProgress(endAt)
+        }
     }
     seg.flush()
+    onProgress(samples.size * 1000L / 16_000)
     return lines
 }
 

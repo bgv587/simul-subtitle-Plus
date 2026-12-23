@@ -1048,14 +1048,20 @@ private fun MeetingsSection() {
                 }
                 if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                     val file = chooser.selectedFile
-                    busy = "正在识别 ${file.name}…（首次导入会加载模型）"; err = null; msg = null
+                    busy = "正在导入 ${file.name}"; err = null; msg = null; workPct = 0; workStage = "准备中"
                     Thread({
-                        runCatching { importAudioMeeting(file, store, prefs) }
+                        runCatching {
+                            importAudioMeeting(file, store, prefs) { stage, pct ->
+                                java.awt.EventQueue.invokeLater { workStage = stage; workPct = pct * 10 }
+                            }
+                        }
                             .onSuccess { r -> java.awt.EventQueue.invokeLater {
-                                busy = null; selected = r.id; tick++; msg = "已导入：${r.title}（${r.lines.size} 句）"
+                                busy = null; workPct = null; workStage = ""; selected = r.id; tick++
+                                msg = "已导入：${r.title}（${r.lines.size} 句）"
                             } }
                             .onFailure { e -> java.awt.EventQueue.invokeLater {
-                                busy = null; err = "导入失败：${e.message ?: e.javaClass.simpleName}"
+                                busy = null; workPct = null; workStage = ""
+                                err = "导入失败：${e.message ?: e.javaClass.simpleName}"
                             } }
                     }, "jpsub-import").start()
                 }
@@ -1066,6 +1072,9 @@ private fun MeetingsSection() {
                 fontSize = 13.sp, color = C.text2)
             Grow()
             TextBtn("刷新") { tick++ }
+        }
+        if (busy != null && workPct != null) {
+            Hint("$busy${if (workStage.isNotEmpty()) " · $workStage" else ""} · ${workPct!! / 10}%（处理中，请稍候）", C.muted)
         }
         Hint("每次开始字幕可自动保存一条会议记录，并录下 16 kHz 单声道 WAV；也可以导入已有录音，按当前识别/翻译/场景设置离线转写。录音保存在本机，删除会议会一并删除录音。")
         SwitchRow("保存每次字幕为会议记录", "停止字幕后写入本机会议历史（标题、时间、逐句原文和译文）。", prefs.saveMeetings) { prefs.saveMeetings = it }
@@ -1174,14 +1183,20 @@ private fun MeetingsSection() {
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (rec.audioFile != null) TextBtn("重新转写（精切）", enabled = busy == null) {
-                    busy = "正在重新转写（精切）…"; err = null; msg = null
+                    busy = "正在重新转写（精切）…"; err = null; msg = null; workPct = 0; workStage = "准备中"
                     Thread({
-                        runCatching { retranscribeMeeting(rec, store, prefs) }
+                        runCatching {
+                            retranscribeMeeting(rec, store, prefs) { stage, pct ->
+                                java.awt.EventQueue.invokeLater { workStage = stage; workPct = pct * 10 }
+                            }
+                        }
                             .onSuccess { r -> java.awt.EventQueue.invokeLater {
-                                busy = null; recut = true; tick++; msg = "精切转写完成：${r.recutLines?.size ?: 0} 句（已切到精切版）"
+                                busy = null; workPct = null; workStage = ""; recut = true; tick++
+                                msg = "精切转写完成：${r.recutLines?.size ?: 0} 句（已切到精切版）"
                             } }
                             .onFailure { e -> java.awt.EventQueue.invokeLater {
-                                busy = null; err = "重新转写失败：${e.message ?: e.javaClass.simpleName}"
+                                busy = null; workPct = null; workStage = ""
+                                err = "重新转写失败：${e.message ?: e.javaClass.simpleName}"
                             } }
                     }, "jpsub-recut").start()
                 }

@@ -12,6 +12,7 @@
 ## 未发布
 
 - **加** 可选模型按需下载（桌面端）：单独下载到应用旁边的 `optional-models` 目录（源码运行是项目根目录，界面可改到其他盘目录，禁止选 C 盘），不塞进默认 zip。说话人分离 + 声纹约 180 MB（便携 Node 24、diarization-js、onnxruntime-node 1.31.1、pyannote community-1 的 segmentation-3.0/WeSpeaker ResNet34/PLDA-VBx）；Whisper 精修约 600 MB（whisper.cpp `whisper-cli.exe` + `ggml-large-v3-turbo-q5_0.bin`）。下载带进度、模型 SHA-256 校验，可断点续传
+- **改** 导入/重转写进度提示（桌面端）：导入录音和「重新转写（精切）」现在显示阶段与百分比（解码录音 → 加载识别模型 → 识别与翻译 → 写入会议记录），后台线程处理时界面不再像卡死；识别进度按已处理音频时长更新
 - **加** MP3 导入（桌面端）：内置 JLayer 解码 MP3（ID3/VBR、单/双声道、自动混单声道重采样到 16 kHz），选择 `.mp3` 即可直接导入转写，不再依赖外部 ffmpeg；M4A/FLAC/OGG 仍需 `ffmpeg`
 - **加** Whisper CUDA 加速（桌面端）：可选模型新增 NVIDIA GPU 版 whisper.cpp CUDA 12.4 侧车（含 CUDA 12 运行库，下载约 701 MB + 模型约 574 MB，解压后约 1.3 GB），与 CPU 版共用模型，安装后自动优先使用；实测 i5-12400 CPU 9.5 分钟录音约 3 分钟，RTX 3060 Ti CUDA 约 12 秒（1 小时约 1.3 分钟）。说话人分离的 DirectML 实测比 CPU 慢约 4 倍，继续使用 CPU
 - **改** 桌面端数据改放便携程序旁的 `data\`：设置、密钥、日志、会议记录/WAV、声纹和临时文件都不再写 C 盘 `%APPDATA%`；首次启动会把旧的 `%APPDATA%\SimulSub` 数据整体移过来。可选模型也在应用旁的 `optional-models\`（界面可改到其他盘，禁止 C 盘）
