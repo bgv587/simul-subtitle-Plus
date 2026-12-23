@@ -47,6 +47,9 @@ private fun defaultDataDir(): File {
         dir.mkdirs()
         if (!dir.isDirectory || !dir.canWrite()) return legacy
     } catch (_: Throwable) { return legacy }
+    val legacyModels = File(legacy, "models")
+    val optionalDir = File(base, "optional-models")
+    if (legacyModels.isDirectory && !optionalDir.exists()) moveLegacyData(legacyModels, optionalDir)
     if (dir.listFiles().orEmpty().isEmpty() && legacy.isDirectory) moveLegacyData(legacy, dir)
     dir.mkdirs()
     return dir
