@@ -6,8 +6,8 @@ import org.json.JSONObject
 /**
  * Meeting minutes generation: the model returns structured claims with transcript citations; this file validates
  * each citation's id + exact quote before rendering Markdown, so an invented quote cannot be shown as support.
- * (A second independent model check like dsh-meeting's verifier is not run; claims without valid evidence are
- * marked 未核实.)
+ * With `verify`, a second independent prompt asks the model to judge each claim (supported/partial/unsupported);
+ * the verdicts are rendered as suffixes but do not replace the deterministic citation check.
  */
 fun minutesSystem(target: Target): String = buildString {
     append("你是会议纪要整理助手。根据下面的会议转写，用${target.zh}整理一份简洁、可核查的会议纪要。\n")

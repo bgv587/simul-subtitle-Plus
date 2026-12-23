@@ -55,10 +55,10 @@
 | `ServiceStatus.kt` | 运行时状态与错误提示定义 |
 | `SetupOrder.kt` | 首次启动与配置引导顺序判定 |
 | `CaptionColors.kt` | 自定义字幕配色的共用规则：HEX 解析与回显、草稿色与统计色按译文色推导、深色字不描阴影 |
-| `Meeting.kt` | 持久化会议记录模型与 `MeetingStore`（每场 `<id>.json` + 可选 `<id>.wav`，历史列表/加载/删除） |
+| `Meeting.kt` | 持久化会议记录模型与 `MeetingStore`（每场 `<id>.json` + 可选 `<id>.wav`，历史列表/加载/删除）；可选 `recutLines` 保存精切版转写并供原版/精切切换 |
 | `Wav.kt` | 16 kHz 单声道 WAV 流式写入、PCM 8/16/24/32-bit 与 float 读取、混单声道/重采样、非 WAV 的 ffmpeg 解码入口 |
-| `AudioTranscribe.kt` | 导入录音的离线转写：复用 Segmenter/VAD/ASR/标点/归一化/同语种直出/逐句翻译，按文件速度处理 |
-| `Minutes.kt` | 结构化纪要提示词、JSON 解析、证据 `id + quote` 确定性校验、Markdown 渲染与 BYOK 生成调用 |
+| `AudioTranscribe.kt` | 离线转写：复用 Segmenter/VAD/ASR/标点/归一化/同语种直出/逐句翻译；用于导入录音和从已存 WAV 重新转写（精切） |
+| `Minutes.kt` | 结构化纪要提示词、JSON 解析、证据 `id + quote` 确定性校验、可选的第二遍 LLM 复核、Markdown 渲染与 BYOK 生成调用 |
 
 ### 2. Android 客户端（`app/src/main/java/io/github/korenkrita/simulsub/`）
 
